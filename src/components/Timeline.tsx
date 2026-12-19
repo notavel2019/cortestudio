@@ -1,5 +1,6 @@
+import { Filmstrip } from './Filmstrip';
 import AudioWaveform from './AudioWaveform';
-import { zoomScroll } from '../editor/timelineView';
+import { zoomScroll, snapDelta } from '../editor/timelineView';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
@@ -41,6 +42,7 @@ import {
 interface TimelineProps {
   project: VideoProject;
   currentTime: number;
+  magnet: boolean;
   zoomPxPerSec: number;
   selection: SelectionTarget;
   onSeek: (time: number) => void;
@@ -126,6 +128,7 @@ type TimelineDragState =
 export const Timeline: React.FC<TimelineProps> = ({
   project,
   currentTime,
+  magnet,
   zoomPxPerSec,
   selection,
   onSeek,
@@ -218,7 +221,21 @@ export const Timeline: React.FC<TimelineProps> = ({
       drag.historyCommitted = true;
     }
     drag.moved = true;
-    const deltaSec = deltaPx / zoomPxPerSec;
+    let deltaSec = deltaPx / zoomPxPerSec;
+    if (magnet && !e.altKey && drag.kind !== 'clip') {
+      const start = drag.kind === 'layer' ? drag.originLayer.startTime : drag.originStart;
+      const end = drag.kind === 'layer' ? drag.originLayer.endTime :
+        drag.kind === 'audio' ? start + drag.originDuration : drag.originEnd;
+      const edges = drag.mode === 'move' ? [start, end] : [drag.mode === 'trim-left' ? start : end];
+      const targets = [0, currentTime, ...spans.map(span => span.timelineEnd)];
+      for (const item of [...overlayLayers, ...project.texts, ...project.stickers, ...(project.subtitles ?? [])]) {
+        if (item.id !== drag.id) targets.push(item.startTime, item.endTime);
+      }
+      for (const audio of project.audios) {
+        if (audio.id !== drag.id) targets.push(audio.startTime, audio.startTime + audio.duration);
+      }
+      deltaSec = snapDelta(deltaSec, edges, targets, zoomPxPerSec);
+    }
 
     if (drag.kind === 'layer') {
       const updated =
@@ -702,6 +719,9 @@ export const Timeline: React.FC<TimelineProps> = ({
                             : 'z-10 border-slate-300 dark:border-[#2B344A] bg-slate-800 hover:border-slate-400 dark:hover:border-[#445170]'
                         }`}
                       >
+                        {span.clip.kind === 'video' && (
+                          <Filmstrip src={span.clip.src} start={span.clip.trimStart} end={span.clip.trimEnd} width={widthPx} />
+                        )}
                         {span.clip.kind === 'image' && (
                           <img
                             src={span.clip.src}

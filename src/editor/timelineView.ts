@@ -15,3 +15,23 @@ export function zoomScroll(left: number, width: number, time: number, before: nu
   const anchor = cursor >= 0 && cursor <= width ? cursor : width / 2;
   return Math.max(0, (left + anchor) * after / before - anchor);
 }
+
+// Keep the magnetic range constant on screen at any zoom.
+export function snapDelta(delta: number, edges: number[], targets: number[], zoom: number) {
+  let best = 7 / zoom;
+  let result = delta;
+  for (const edge of edges) {
+    for (const target of targets) {
+      const candidate = target - edge;
+      if (Math.abs(candidate - delta) < best) {
+        best = Math.abs(candidate - delta);
+        result = candidate;
+      }
+    }
+  }
+  return result;
+}
+
+export function filmstripTimes(start: number, end: number, count: number) {
+  return Array.from({ length: count }, (_, i) => start + (end - start) * (i + 0.5) / count);
+}

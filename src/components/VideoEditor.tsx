@@ -1,3 +1,4 @@
+import { TimelineDivider } from './TimelineDivider';
 import { importMedia } from '../editor/mediaStore';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -29,6 +30,7 @@ import {
   Wand2,
   X,
   Zap,
+  Magnet,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -218,6 +220,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const [selection, setSelection] = useState<SelectionTarget>(
     initialProject.clips[0] ? { type: 'clip', id: initialProject.clips[0].id } : null,
   );
+  const [magnet, setMagnet] = useState(true);
+  const [timelineHeight, setTimelineHeight] = useState(248);
   const [zoomPxPerSec, setZoomPxPerSec] = useState(64);
   const [showExport, setShowExport] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -1493,9 +1497,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
+      if (target?.isContentEditable || target?.tagName === 'SELECT' || e.defaultPrevented) return;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
-      if (e.code === 'Space') {
+      if (e.code === 'Space' && target?.closest('button')) return;
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && ['+', '=', '-', '0'].includes(e.key)) {
+        e.preventDefault();
+        setZoomPxPerSec(z => e.key === '0' ? 64 : Math.max(32, Math.min(128, z + (e.key === '-' ? -16 : 16))));
+      } else if (e.code === 'Space') {
         e.preventDefault();
         handleTogglePlay();
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
@@ -1953,7 +1962,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           </div>
 
           {/* Playback Transport Controls Strip */}
-          <div className="flex h-[52px] shrink-0 items-center justify-between gap-2 border-t border-slate-200/85 dark:border-[#22283B] bg-white dark:bg-[#131723] px-3 sm:px-4">
+          <div className="flex h-[52px] shrink-0 items-center justify-between gap-2 overflow-x-auto studio-scroll border-t border-slate-200/85 dark:border-[#22283B] bg-white dark:bg-[#131723] px-2 xl:px-4">
             <div className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200 tabular-nums whitespace-nowrap">
               <span data-testid="current-time">{formatTimecode(currentTime)}</span>
               <span className="font-normal text-slate-400 dark:text-slate-500">
@@ -2039,11 +2048,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               <button
                 type="button"
                 onClick={handleSplitAtPlayhead}
-                aria-label="Dividir clipe na agulha"
+                aria-label="Dividir clipe na agulha" title="Dividir clipe (S)"
                 className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-200 dark:border-[#2A3248] bg-slate-50 dark:bg-[#1A2030] px-2.5 sm:px-3 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-[#FF4F38] cursor-pointer whitespace-nowrap"
               >
                 <Scissors className="h-3.5 w-3.5 text-[#FF4F38]" aria-hidden="true" />
-                <span className="hidden sm:inline">Dividir</span>
+                <span className="hidden xl:inline">Dividir</span>
               </button>
 
               <button
@@ -2056,6 +2065,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 <Camera className="h-4 w-4" />
               </button>
 
+              <button type="button" aria-label="Encaixe magnético" aria-pressed={magnet}
+                title="Encaixe magnético nas faixas auxiliares (Alt para ignorar)"
+                onClick={() => setMagnet(value => !value)}
+                className={`flex min-h-9 min-w-9 items-center justify-center rounded-xl ${magnet ? 'bg-violet-500/15 text-violet-600 dark:text-violet-300' : 'text-slate-500'}`}>
+                <Magnet className="h-4 w-4" />
+              </button>
               <button
                 type="button"
                 onClick={() => setZoomPxPerSec((z) => Math.max(32, z - 16))}
@@ -2085,8 +2100,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           </div>
 
           {/* Multi-Track Timeline */}
-          <div className="h-[224px] sm:h-[248px] shrink-0">
+          <TimelineDivider height={timelineHeight} resize={setTimelineHeight} />
+          <div style={{ '--track-height': timelineHeight + 'px' } as React.CSSProperties}
+            className="h-[224px] sm:h-[var(--track-height)] sm:max-h-[max(208px,48dvh)] shrink-0">
             <Timeline
+              magnet={magnet}
               project={project}
               currentTime={currentTime}
               zoomPxPerSec={zoomPxPerSec}
@@ -2200,6 +2218,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 ['S', 'Dividir clipe na agulha'],
                 ['Delete / Backspace', 'Excluir objeto selecionado'],
                 ['D', 'Duplicar item selecionado'],
+                ['+ / − / 0', 'Ampliar, reduzir ou restaurar zoom'],
+                ['Alt + arrastar', 'Ignorar encaixe magnético'],
                 ['← / →', 'Voltar ou avançar 0.5s'],
                 ['Ctrl / Cmd + Z', 'Desfazer'],
                 ['Ctrl / Cmd + Shift + Z', 'Refazer'],
