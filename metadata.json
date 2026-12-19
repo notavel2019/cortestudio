@@ -1,0 +1,8 @@
+{
+  "name": "CorteStudio",
+  "description": "Editor de vídeo móvel completo no estilo CapCut, sem recursos de IA, com cortes, linha do tempo multipista, textos, filtros, transições, áudio e exportação local.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

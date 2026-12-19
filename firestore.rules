@@ -1,0 +1,134 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net — default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable Hardened Primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidPlanPricing(plan, price) {
+      return (plan == 'trial' && price == 0) ||
+             (plan == 'monthly' && price == 10) ||
+             (plan == 'annual' && price == 60);
+    }
+
+    // Validation Blueprint synced verbatim with firebase-blueprint.json
+    function isValidUserAccount(data) {
+      return data.keys().hasAll([
+               'uid',
+               'email',
+               'displayName',
+               'plan',
+               'planPriceBrl',
+               'trialDays',
+               'domain',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'uid',
+               'email',
+               'displayName',
+               'photoURL',
+               'plan',
+               'planPriceBrl',
+               'trialDays',
+               'domain',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             isValidId(data.uid) &&
+             data.uid == request.auth.uid &&
+             data.email is string &&
+             data.email.size() >= 3 &&
+             data.email.size() <= 254 &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 120 &&
+             (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500)) &&
+             data.plan is string &&
+             data.plan.size() >= 5 &&
+             data.plan.size() <= 7 &&
+             data.planPriceBrl is number &&
+             isValidPlanPricing(data.plan, data.planPriceBrl) &&
+             data.trialDays is number &&
+             data.trialDays == 7 &&
+             data.domain is string &&
+             data.domain.size() >= 1 &&
+             data.domain.size() <= 100 &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      // PII strictly isolated to verified owner; collection listing forbidden
+      allow get: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      // Create: verified owner initializes immutable 7-day trial with server timestamps
+      allow create: if isVerifiedUser() &&
+                       isValidId(userId) &&
+                       isOwner(userId) &&
+                       isValidUserAccount(incoming()) &&
+                       incoming().uid == userId &&
+                       incoming().email == request.auth.token.email &&
+                       incoming().plan == 'trial' &&
+                       incoming().planPriceBrl == 0 &&
+                       incoming().trialDays == 7 &&
+                       incoming().createdAt == request.time &&
+                       incoming().updatedAt == request.time;
+
+      // Update: starts with validation blueprint; enforces immutable trial start & action allowlists
+      allow update: if isValidUserAccount(incoming()) &&
+                       isVerifiedUser() &&
+                       isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().uid == existing().uid &&
+                       incoming().email == existing().email &&
+                       incoming().trialDays == existing().trialDays &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt == request.time &&
+                       (
+                         // Action 1: Sync Google profile metadata or domain
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'domain', 'updatedAt']) ||
+                         // Action 2: Upgrade or switch paid subscription plan (Monthly R$10 or Annual R$60)
+                         (
+                           incoming().diff(existing()).affectedKeys().hasOnly(['plan', 'planPriceBrl', 'updatedAt']) &&
+                           (
+                             (incoming().plan == 'monthly' && incoming().planPriceBrl == 10) ||
+                             (incoming().plan == 'annual' && incoming().planPriceBrl == 60)
+                           )
+                         )
+                       );
+
+      // Delete forbidden to prevent trial reset abuse
+      allow delete: if false;
+    }
+  }
+}

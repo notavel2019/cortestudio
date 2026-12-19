@@ -1,0 +1,86 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated Google user profile with immutable 7-day free trial start timestamp and selected subscription plan (Monthly R$10 or Annual R$60).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID matching the document ID."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified Google account email."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "User display name from Google profile."
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500,
+          "description": "Optional avatar URL from Google profile."
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["trial", "monthly", "annual"],
+          "description": "Current subscription tier: 7-day free trial, monthly (R$10), or annual (R$60)."
+        },
+        "planPriceBrl": {
+          "type": "number",
+          "enum": [0, 10, 60],
+          "description": "Price in BRL corresponding strictly to the active plan."
+        },
+        "trialDays": {
+          "type": "number",
+          "enum": [7],
+          "description": "Fixed 7-day trial duration."
+        },
+        "domain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Application domain where the account was accessed (e.g., cortestudio.notavel.com.br)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server timestamp marking the exact start of the 7-day trial."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last account update."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "plan",
+        "planPriceBrl",
+        "trialDays",
+        "domain",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserAccount"
+      },
+      "description": "Owner-only Google user account document storing immutable 7-day trial metadata and subscription plan selection."
+    }
+  }
+}
