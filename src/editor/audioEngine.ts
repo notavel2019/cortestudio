@@ -172,7 +172,7 @@ export class StudioAudioController {
   private synthCache = new Map<string, AudioBuffer>();
   private decodedFileCache = new Map<string, AudioBuffer>();
 
-  public ensureContext(): AudioContext | null {
+  public ensureContext(resume = true): AudioContext | null {
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -180,7 +180,7 @@ export class StudioAudioController {
         this.ctx = new AudioCtx();
       }
     }
-    if (this.ctx && this.ctx.state === 'suspended') {
+    if (resume && this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
     return this.ctx;
@@ -218,10 +218,11 @@ export class StudioAudioController {
       overlayLayers?: import('./types').OverlayLayer[];
       layerTracks?: import('./types').LayerTrack[];
       includeVideoVoice?: boolean;
+      prepareSuspended?: boolean;
     },
   ): Promise<void> {
     this.stopAll();
-    const ctx = this.ensureContext();
+    const ctx = this.ensureContext(!options?.prepareSuspended);
     if (!ctx) return;
 
     const targetDest = destination ?? ctx.destination;
@@ -425,6 +426,9 @@ export class StudioAudioController {
         }
       }
 
+      if (!buffer && options?.prepareSuspended && clip.sourceType === 'file') {
+        throw new Error('Não foi possível ler a faixa de áudio: ' + clip.name);
+      }
       if (!buffer) continue;
 
       const source = ctx.createBufferSource();

@@ -224,6 +224,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const [timelineHeight, setTimelineHeight] = useState(248);
   const [zoomPxPerSec, setZoomPxPerSec] = useState(64);
   const [showExport, setShowExport] = useState(false);
+  const exportOpen = useRef(false);
+  useEffect(() => { exportOpen.current = showExport; }, [showExport]);
   const [showShortcuts, setShowShortcuts] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [mediaRevision, setMediaRevision] = useState(0);
@@ -300,6 +302,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   }, []);
 
   const drawAtTime = useCallback((t: number, playing = isPlayingRef.current) => {
+    if (exportOpen.current) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -380,10 +383,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   // During active playback, the rAF loop exclusively owns currentTimeRef & drawing so
   // React state syncs never rewind currentTimeRef or double-draw out of phase.
   useEffect(() => {
-    if (isPlayingRef.current) return;
+    if (showExport || isPlayingRef.current) return;
     currentTimeRef.current = currentTime;
     drawAtTime(currentTime, false);
-  }, [project, currentTime, previewDims, mediaRevision, drawAtTime]);
+  }, [project, currentTime, previewDims, mediaRevision, drawAtTime, showExport]);
 
   useEffect(() => {
     if (!isPlaying) {
@@ -1496,6 +1499,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   // Full Desktop keyboard shortcuts (Space, Delete/Backspace, Undo/Redo, Split, Duplicate, Arrows)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (exportOpen.current) return;
       const target = e.target as HTMLElement | null;
       if (target?.isContentEditable || target?.tagName === 'SELECT' || e.defaultPrevented) return;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;

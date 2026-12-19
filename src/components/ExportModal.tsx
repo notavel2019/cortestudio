@@ -1,3 +1,4 @@
+import { recordFrames, recordingName } from '../editor/recording';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Download, Film, Sparkles, X } from 'lucide-react';
 import { StudioAudioController } from '../editor/audioEngine';
@@ -82,7 +83,7 @@ function detectBestRecorderFormat(): { mimeType: string; ext: 'mp4' | 'webm'; la
   ];
   for (const mime of mp4Candidates) {
     if (MediaRecorder.isTypeSupported(mime)) {
-      return { mimeType: mime, ext: 'mp4', label: 'MP4 (H.264)' };
+      return { mimeType: mime, ext: 'mp4', label: mime.includes('avc1') ? 'MP4 (H.264)' : 'MP4' };
     }
   }
   const webmCandidates = [
@@ -110,11 +111,15 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const cancelledRef = useRef(false);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const audioCtrlRef = useRef<StudioAudioController | null>(null);
+  const session = useRef<AbortController | null>(null);
+  const [output, setOutput] = useState<{ type: string; size: number; slow: boolean } | null>(null);
 
-  const formatInfo = useMemo(() => detectBestRecorderFormat(), []);
+  const preferred = useMemo(() => detectBestRecorderFormat(), []);
+  const [useWebm, setUseWebm] = useState(false);
+  const webm = { mimeType: 'video/webm;codecs=vp8,opus', ext: 'webm', label: 'WebM (VP8)' };
+  const canChoose = preferred.ext === 'mp4' && typeof MediaRecorder !== 'undefined' &&
+    MediaRecorder.isTypeSupported(webm.mimeType);
+  const formatInfo = useWebm ? webm : preferred;
   const totalDuration = Math.max(0.5, getProjectDuration(project));
   const dims = getCanvasDimensions(exportRatio, resolution);
 
@@ -130,11 +135,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
 
   useEffect(() => {
     return () => {
-      cancelledRef.current = true;
-      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-        recorderRef.current.stop();
-      }
-      audioCtrlRef.current?.dispose();
+      session.current?.abort();
       if (downloadUrl) {
         URL.revokeObjectURL(downloadUrl);
       }
@@ -161,7 +162,13 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
       return;
     }
 
-    cancelledRef.current = false;
+    if (session.current) return;
+    const controller = new AbortController();
+    session.current = controller;
+    const { signal } = controller;
+    const tracks: MediaStreamTrack[] = [];
+    const audioCtrl = new StudioAudioController();
+    setOutput(null);
     setErrorMsg(null);
     setStatus('rendering');
     setProgress(0);
@@ -178,12 +185,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
       if (!ctx) throw new Error('Falha ao inicializar tela de exportação.');
 
       const canvasStream = exportCanvas.captureStream(fps);
-      const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
+      tracks.push(...canvasStream.getVideoTracks());
 
-      // Route cleaned video voice + ducked background music tracks into MediaRecorder
-      const audioCtrl = new StudioAudioController();
-      audioCtrlRef.current = audioCtrl;
-      const audioCtx = audioCtrl.ensureContext();
       const hiddenTrackIds = new Set(
         (project.layerTracks ?? []).filter((t) => !t.visible).map((t) => t.id),
       );
@@ -199,7 +202,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
             (l.volume ?? 100) > 0,
         );
 
-      if (audioCtx && hasAnyAudio) {
+      const audioCtx = hasAnyAudio ? audioCtrl.ensureContext(false) : null;
+      if (hasAnyAudio && !audioCtx) throw new Error('Áudio indisponível neste navegador.');
+      if (audioCtx) {
+        // Keep the audio clock at zero while decoding files and seeking the first frame.
+        await audioCtx.suspend();
+        signal.throwIfAborted();
         const dest = audioCtx.createMediaStreamDestination();
         await audioCtrl.playFrom(project.audios, 0, dest, {
           audioMix: project.audioMix ?? DEFAULT_AUDIO_MIX,
@@ -208,10 +216,12 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
           overlayLayers: project.overlayLayers,
           layerTracks: project.layerTracks,
           includeVideoVoice: true,
+          prepareSuspended: true,
         });
         tracks.push(...dest.stream.getAudioTracks());
       }
 
+      signal.throwIfAborted();
       const combinedStream = new MediaStream(tracks);
       const mimeType = formatInfo.mimeType;
       const recorder = new MediaRecorder(
@@ -223,111 +233,73 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
             }
           : undefined,
       );
-      recorderRef.current = recorder;
-
-      const chunks: BlobPart[] = [];
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
-      };
-
-      const donePromise = new Promise<Blob>((resolve) => {
-        recorder.onstop = () => {
-          resolve(new Blob(chunks, { type: mimeType || `video/${formatInfo.ext}` }));
-        };
-      });
-
       const exportFrameCache: VideoFrameCache = new Map();
       const renderProject: VideoProject = { ...project, aspectRatio: exportRatio };
 
-      // Pre-seek first video clip to trimStart so frame 0 renders without flicker
-      const firstClip = renderProject.clips[0];
-      if (firstClip && firstClip.kind === 'video') {
-        const firstVid = mediaMap.get(firstClip.src);
-        if (firstVid instanceof HTMLVideoElement) {
-          const initialT = firstClip.freezeFrameTime ?? firstClip.trimStart;
-          if (Math.abs(firstVid.currentTime - initialT) > 0.04) {
-            await new Promise<void>((resolve) => {
-              const finish = () => {
-                firstVid.removeEventListener('seeked', finish);
-                resolve();
-              };
-              const timer = window.setTimeout(finish, 400);
-              firstVid.addEventListener(
-                'seeked',
-                () => {
-                  window.clearTimeout(timer);
-                  finish();
-                },
-                { once: true },
-              );
-              try {
-                firstVid.currentTime = initialT;
-              } catch {
-                window.clearTimeout(timer);
-                finish();
-              }
-            });
-          }
+      const hidden = new Set((project.layerTracks ?? []).filter(t => !t.visible).map(t => t.id));
+      const required = new Set(project.clips.map(c => c.src));
+      for (const layer of project.overlayLayers ?? []) {
+        if (!hidden.has(layer.trackId) && layer.src && (layer.kind === 'video' || layer.kind === 'image')) {
+          required.add(layer.kind === 'video' ? 'layer:' + layer.id : layer.src);
         }
       }
-
-      syncProjectVideos(renderProject, mediaMap, 0, true, { forceMuted: true });
-      renderProjectFrame(ctx, renderProject, mediaMap, 0, dims.width, dims.height, exportFrameCache);
-
-      recorder.start(200);
-      const startedAt = performance.now();
-
-      await new Promise<void>((resolve) => {
-        const tick = () => {
-          if (cancelledRef.current) {
-            resolve();
-            return;
+      const deadline = performance.now() + 10000;
+      for (const key of required) {
+        const media = mediaMap.get(key);
+        if (!media) throw new Error('Uma mídia está ausente. Reimporte o arquivo antes de exportar.');
+        while (media instanceof HTMLVideoElement ? media.readyState < 2 : !media.complete || !media.naturalWidth) {
+          signal.throwIfAborted();
+          if (performance.now() > deadline || (media instanceof HTMLVideoElement ? media.error : media.complete)) {
+            throw new Error('Não foi possível carregar uma mídia. Confira os arquivos do projeto.');
           }
-          const elapsed = (performance.now() - startedAt) / 1000;
-          const t = Math.min(totalDuration, elapsed);
-
-          syncProjectVideos(renderProject, mediaMap, t, true, { forceMuted: true });
-          renderProjectFrame(ctx, renderProject, mediaMap, t, dims.width, dims.height, exportFrameCache);
-          setProgress(Math.min(99, Math.round((t / totalDuration) * 100)));
-
-          if (elapsed >= totalDuration) {
-            resolve();
-          } else {
-            requestAnimationFrame(tick);
-          }
-        };
-        requestAnimationFrame(tick);
-      });
-
-      pauseAllVideos(mediaMap);
-      audioCtrl.stopAll();
-      if (recorder.state !== 'inactive') {
-        recorder.stop();
+          await new Promise(resolve => setTimeout(resolve, 40));
+        }
       }
-      const blob = await donePromise;
-      if (cancelledRef.current) return;
-
+      syncProjectVideos(renderProject, mediaMap, 0, false, { forceMuted: true });
+      while ([...required].some(key => {
+        const media = mediaMap.get(key);
+        return media instanceof HTMLVideoElement && media.seeking;
+      })) {
+        signal.throwIfAborted();
+        if (performance.now() > deadline) throw new Error('Demora ao preparar o primeiro quadro. Tente novamente.');
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      signal.throwIfAborted();
+      let draws = 0;
+      const draw = (time: number) => {
+        draws++;
+        syncProjectVideos(renderProject, mediaMap, time, true, { forceMuted: true });
+        renderProjectFrame(ctx, renderProject, mediaMap, time, dims.width, dims.height, exportFrameCache);
+        setProgress(Math.min(99, Math.round((time / totalDuration) * 100)));
+      };
+      draw(0);
+      const blob = await recordFrames(recorder, totalDuration, fps, signal, draw,
+        () => audioCtx?.resume() ?? Promise.resolve());
+      if (signal.aborted) return;
+      setOutput({ type: blob.type, size: blob.size, slow: draws < totalDuration * fps * 0.85 });
       const url = URL.createObjectURL(blob);
       setDownloadUrl(url);
       setProgress(100);
       setStatus('done');
     } catch (err) {
+      if (signal.aborted) return;
       setErrorMsg(err instanceof Error ? err.message : 'Não foi possível exportar o vídeo.');
       setStatus('error');
+    } finally {
+      session.current = null;
+      if (!signal.aborted) pauseAllVideos(mediaMap);
+      tracks.forEach(track => track.stop());
+      audioCtrl.dispose();
     }
   };
 
   const handleCancel = () => {
-    cancelledRef.current = true;
+    session.current?.abort();
     pauseAllVideos(mediaMap);
-    if (recorderRef.current && recorderRef.current.state !== 'inactive') {
-      recorderRef.current.stop();
-    }
-    audioCtrlRef.current?.stopAll();
     onClose();
   };
 
-  const safeFilename = `${project.name.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'video'}-${dims.width}x${dims.height}-${fps}fps.${formatInfo.ext}`;
+  const safeFilename = recordingName(project.name, dims.width, dims.height, output?.type ?? formatInfo.mimeType);
 
   return (
     <div
@@ -461,6 +433,20 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
               </div>
             </div>
 
+            {canChoose && (
+              <label className="flex items-center justify-between gap-2 text-sm font-medium dark:text-white">
+                Formato
+                <select aria-label="Formato de saída" value={useWebm ? 'webm' : 'mp4'}
+                  onChange={e => setUseWebm(e.target.value === 'webm')}
+                  className="rounded-lg border border-slate-300 p-2 dark:bg-slate-900">
+                  <option value="mp4">{preferred.label}</option>
+                  <option value="webm">{webm.label}</option>
+                </select>
+              </label>
+            )}
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              A taxa de quadros é uma meta. Se o vídeo ficar com travamentos, tente 720p a 24 fps.
+            </p>
             {errorMsg && (
               <p
                 role="alert"
@@ -485,7 +471,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
           <div className="mt-6 space-y-4">
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium text-slate-700 dark:text-slate-300">
-                Renderizando {dims.width}×{dims.height} com áudio e legendas...
+                {progress === 0 ? 'Preparando mídias…' : 'Gravando vídeo…'}
               </span>
               <span className="font-mono font-bold text-[#FF4F38] tabular-nums">{progress}%</span>
             </div>
@@ -496,8 +482,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
               />
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Mantenha esta tela aberta até concluir. Inclui limpeza de voz, auto-ducking da trilha
-              e legendas sincronizadas.
+              Mantenha esta aba visível. A gravação acontece em tempo real e será interrompida se você trocar de aba.
             </p>
             <button
               type="button"
@@ -516,11 +501,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
                   Vídeo pronto para salvar
                 </p>
                 <p className="text-xs text-emerald-700 dark:text-emerald-200/80">
-                  Arquivo {safeFilename} gerado com sucesso.
+                  {safeFilename} · {((output?.size ?? 0) / 1048576).toFixed(2)} MiB
                 </p>
               </div>
             </div>
 
+            {output?.slow && (
+              <p role="status" className="rounded-xl bg-amber-100 p-3 text-sm text-amber-950">
+                O navegador desenhou menos quadros que o solicitado. Confira a prévia e, se necessário, tente 720p a 24 fps.
+              </p>
+            )}
+            {output && <p className="text-xs text-slate-600 dark:text-slate-300">
+              {output.type.replace('video/', '').replace(';codecs=', ' · ').replace(',', ' + ').toUpperCase()}
+            </p>}
+            {downloadUrl && (
+              <video aria-label="Prévia do arquivo exportado" controls playsInline preload="metadata"
+                src={downloadUrl} className="w-full max-h-[36vh] rounded-xl bg-black" />
+            )}
             {downloadUrl && (
               <a
                 href={downloadUrl}

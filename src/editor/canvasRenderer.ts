@@ -52,7 +52,8 @@ function getStableVideoSource(
       if (cctx) {
         try {
           cctx.drawImage(video, 0, 0, cw, ch);
-          return { source: cached, width: vw, height: vh };
+          // Keep the small cache only for seeks. Render the decoded frame at native resolution.
+          return { source: video, width: vw, height: vh };
         } catch {
           // Ignore transient frame copy errors
         }
@@ -160,10 +161,12 @@ function drawClipLayer(
   ctx.scale(flipX * totalScale, totalScale);
 
   // Combine color filters with soft-glow blur if active
-  const baseFilter = buildCssFilterString(clip.filters);
+  const { brightness, contrast, saturation, warmth } = clip.filters;
+  const baseFilter = brightness || contrast || saturation || warmth
+    ? buildCssFilterString(clip.filters) : 'none';
   ctx.filter =
     effect === 'soft-glow'
-      ? `${baseFilter} brightness(${(1 + 0.15 * intensity).toFixed(2)}) blur(${(2.4 * intensity).toFixed(1)}px)`
+      ? `${baseFilter === 'none' ? '' : baseFilter + ' '}brightness(${(1 + 0.15 * intensity).toFixed(2)}) blur(${(2.4 * intensity).toFixed(1)}px)`
       : baseFilter;
 
   let mediaW = 16;
