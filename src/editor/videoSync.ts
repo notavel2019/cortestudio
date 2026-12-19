@@ -81,6 +81,7 @@ export function computeVideoSyncAction(input: VideoSyncInput): VideoSyncAction {
 export interface SyncVideosOptions {
   /** Force muted (e.g., during canvas MediaRecorder export or when audio is handled separately) */
   forceMuted?: boolean;
+  precise?: boolean;
 }
 
 function applyVideoSync(
@@ -91,6 +92,7 @@ function applyVideoSync(
   isFrozen: boolean,
   muted: boolean,
   volume: number,
+  precise = false,
 ) {
   const action = computeVideoSyncAction({
     isPlaying,
@@ -114,7 +116,10 @@ function applyVideoSync(
     }
   }
 
-  if (action.seekTo !== null) {
+  if (precise) {
+    const target = clampVideoTime(targetTime, video.duration);
+    if (Math.abs(video.currentTime - target) > 0.00001) video.currentTime = target;
+  } else if (action.seekTo !== null) {
     try {
       video.currentTime = action.seekTo;
     } catch {
@@ -179,6 +184,7 @@ export function syncProjectVideos(
         isFrozen,
         forceMuted || clip.muted || voiceMult <= 0,
         (clip.volume / 100) * voiceMult,
+        options.precise,
       );
     }
   }
@@ -204,6 +210,7 @@ export function syncProjectVideos(
         isFrozen,
         true,
         0,
+        options.precise,
       );
     }
   }
@@ -227,7 +234,7 @@ export function syncProjectVideos(
         const mediaTargetT = Math.max(0, (layer.trimStart ?? 0) + localT);
         const layerVol = Math.max(0, Math.min(2, (layer.volume ?? 100) / 100));
         const shouldMute = forceMuted || Boolean(layer.muted) || layerVol <= 0.001;
-        applyVideoSync(vid, mediaTargetT, 1, isPlaying, false, shouldMute, layerVol);
+        applyVideoSync(vid, mediaTargetT, 1, isPlaying, false, shouldMute, layerVol, options.precise);
       }
     }
   }

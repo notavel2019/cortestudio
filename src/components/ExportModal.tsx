@@ -115,12 +115,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
   const [output, setOutput] = useState<{ type: string; size: number; slow: boolean } | null>(null);
 
   const preferred = useMemo(() => detectBestRecorderFormat(), []);
+  const [realTime, setRealTime] = useState(false);
   const [useWebm, setUseWebm] = useState(false);
   const webm = { mimeType: 'video/webm;codecs=vp8,opus', ext: 'webm', label: 'WebM (VP8)' };
   const canChoose = preferred.ext === 'mp4' && typeof MediaRecorder !== 'undefined' &&
     MediaRecorder.isTypeSupported(webm.mimeType);
   const formatInfo = useWebm ? webm : preferred;
   const totalDuration = Math.max(0.5, getProjectDuration(project));
+  const available = typeof VideoEncoder !== 'undefined' && typeof AudioEncoder !== 'undefined' &&
+    typeof OfflineAudioContext !== 'undefined' && totalDuration <= 120;
+  const precise = available && !realTime;
   const dims = getCanvasDimensions(exportRatio, resolution);
 
   useEffect(() => {
@@ -156,7 +160,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
       return;
     }
 
-    if (typeof MediaRecorder === 'undefined') {
+    if (!precise && typeof MediaRecorder === 'undefined') {
       setErrorMsg('Seu navegador não suporta gravação direta de vídeo.');
       setStatus('error');
       return;
@@ -184,9 +188,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
       const ctx = exportCanvas.getContext('2d');
       if (!ctx) throw new Error('Falha ao inicializar tela de exportação.');
 
-      const canvasStream = exportCanvas.captureStream(fps);
-      tracks.push(...canvasStream.getVideoTracks());
-
       const hiddenTrackIds = new Set(
         (project.layerTracks ?? []).filter((t) => !t.visible).map((t) => t.id),
       );
@@ -202,37 +203,6 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
             (l.volume ?? 100) > 0,
         );
 
-      const audioCtx = hasAnyAudio ? audioCtrl.ensureContext(false) : null;
-      if (hasAnyAudio && !audioCtx) throw new Error('Áudio indisponível neste navegador.');
-      if (audioCtx) {
-        // Keep the audio clock at zero while decoding files and seeking the first frame.
-        await audioCtx.suspend();
-        signal.throwIfAborted();
-        const dest = audioCtx.createMediaStreamDestination();
-        await audioCtrl.playFrom(project.audios, 0, dest, {
-          audioMix: project.audioMix ?? DEFAULT_AUDIO_MIX,
-          subtitles: project.subtitles,
-          videoClips: project.clips,
-          overlayLayers: project.overlayLayers,
-          layerTracks: project.layerTracks,
-          includeVideoVoice: true,
-          prepareSuspended: true,
-        });
-        tracks.push(...dest.stream.getAudioTracks());
-      }
-
-      signal.throwIfAborted();
-      const combinedStream = new MediaStream(tracks);
-      const mimeType = formatInfo.mimeType;
-      const recorder = new MediaRecorder(
-        combinedStream,
-        mimeType
-          ? {
-              mimeType,
-              videoBitsPerSecond: resolution === '1080p' ? 6_500_000 : 3_200_000,
-            }
-          : undefined,
-      );
       const exportFrameCache: VideoFrameCache = new Map();
       const renderProject: VideoProject = { ...project, aspectRatio: exportRatio };
 
@@ -255,35 +225,79 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
           await new Promise(resolve => setTimeout(resolve, 40));
         }
       }
-      syncProjectVideos(renderProject, mediaMap, 0, false, { forceMuted: true });
-      while ([...required].some(key => {
-        const media = mediaMap.get(key);
-        return media instanceof HTMLVideoElement && media.seeking;
-      })) {
-        signal.throwIfAborted();
-        if (performance.now() > deadline) throw new Error('Demora ao preparar o primeiro quadro. Tente novamente.');
-        await new Promise(resolve => setTimeout(resolve, 20));
-      }
-      signal.throwIfAborted();
+      let blob: Blob;
       let draws = 0;
-      const draw = (time: number) => {
-        draws++;
-        syncProjectVideos(renderProject, mediaMap, time, true, { forceMuted: true });
-        renderProjectFrame(ctx, renderProject, mediaMap, time, dims.width, dims.height, exportFrameCache);
-        setProgress(Math.min(99, Math.round((time / totalDuration) * 100)));
-      };
-      draw(0);
-      const blob = await recordFrames(recorder, totalDuration, fps, signal, draw,
-        () => audioCtx?.resume() ?? Promise.resolve());
+      if (precise) {
+        const { exportFrames } = await import('../editor/frameExport');
+        blob = await exportFrames(renderProject, mediaMap, exportCanvas, fps, totalDuration,
+          formatInfo.ext === 'webm', hasAnyAudio, signal, setProgress);
+      } else {
+        const canvasStream = exportCanvas.captureStream(fps);
+        tracks.push(...canvasStream.getVideoTracks());
+
+        const audioCtx = hasAnyAudio ? audioCtrl.ensureContext(false) : null;
+        if (hasAnyAudio && !audioCtx) throw new Error('Áudio indisponível neste navegador.');
+        if (audioCtx) {
+          // Keep the audio clock at zero while decoding files and seeking the first frame.
+          await audioCtx.suspend();
+          signal.throwIfAborted();
+          const dest = audioCtx.createMediaStreamDestination();
+          await audioCtrl.playFrom(project.audios, 0, dest, {
+            audioMix: project.audioMix ?? DEFAULT_AUDIO_MIX,
+            subtitles: project.subtitles,
+            videoClips: project.clips,
+            overlayLayers: project.overlayLayers,
+            layerTracks: project.layerTracks,
+            includeVideoVoice: true,
+            prepareSuspended: true,
+          });
+          tracks.push(...dest.stream.getAudioTracks());
+        }
+
+        signal.throwIfAborted();
+        const combinedStream = new MediaStream(tracks);
+        const mimeType = formatInfo.mimeType;
+        const recorder = new MediaRecorder(
+          combinedStream,
+          mimeType
+            ? {
+                mimeType,
+                videoBitsPerSecond: resolution === '1080p' ? 6_500_000 : 3_200_000,
+              }
+            : undefined,
+        );
+        syncProjectVideos(renderProject, mediaMap, 0, false, { forceMuted: true });
+        while ([...required].some(key => {
+          const media = mediaMap.get(key);
+          return media instanceof HTMLVideoElement && media.seeking;
+        })) {
+          signal.throwIfAborted();
+          if (performance.now() > deadline) throw new Error('Demora ao preparar o primeiro quadro. Tente novamente.');
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        signal.throwIfAborted();
+
+        const draw = (time: number) => {
+          draws++;
+          syncProjectVideos(renderProject, mediaMap, time, true, { forceMuted: true });
+          renderProjectFrame(ctx, renderProject, mediaMap, time, dims.width, dims.height, exportFrameCache);
+          setProgress(Math.min(99, Math.round((time / totalDuration) * 100)));
+        };
+        draw(0);
+        blob = await recordFrames(recorder, totalDuration, fps, signal, draw,
+          () => audioCtx?.resume() ?? Promise.resolve());
+      }
       if (signal.aborted) return;
-      setOutput({ type: blob.type, size: blob.size, slow: draws < totalDuration * fps * 0.85 });
+      setOutput({ type: blob.type, size: blob.size, slow: !precise && draws < totalDuration * fps * 0.85 });
       const url = URL.createObjectURL(blob);
       setDownloadUrl(url);
       setProgress(100);
       setStatus('done');
     } catch (err) {
       if (signal.aborted) return;
-      setErrorMsg(err instanceof Error ? err.message : 'Não foi possível exportar o vídeo.');
+      if (precise) setRealTime(true);
+      const message = err instanceof Error ? err.message : 'Não foi possível exportar o vídeo.';
+      setErrorMsg(precise ? message + ' Selecionamos o modo em tempo real para tentar novamente.' : message);
       setStatus('error');
     } finally {
       session.current = null;
@@ -319,10 +333,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
               id="export-modal-title"
               className="font-display text-lg font-bold text-slate-900 dark:text-white"
             >
-              Exportar vídeo com presets
+              Exportar vídeo
             </h2>
             <p className="mt-0.5 font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              {exportRatio} · {dims.width}×{dims.height} · {fps} fps · {formatInfo.label} ·{' '}
+              {exportRatio} · {dims.width}×{dims.height} · {fps} fps · {precise ? formatInfo.ext.toUpperCase() : formatInfo.label} ·{' '}
               {formatTimecode(totalDuration)}
             </p>
           </div>
@@ -409,7 +423,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
 
               <div className="space-y-1.5">
                 <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Taxa de quadros
+                  Quadros por segundo
                 </span>
                 <div className="grid grid-cols-3 gap-1.5">
                   {([24, 30, 60] as const).map((rate) => (
@@ -433,6 +447,16 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
               </div>
             </div>
 
+            {available && (
+              <label className="flex items-center justify-between text-sm font-medium gap-2 dark:text-white">
+                Renderização
+                <select aria-label="Renderização" className="rounded-lg border border-slate-300 p-2 dark:bg-slate-900"
+                  value={realTime ? 'live' : 'frames'} onChange={e=>setRealTime(e.target.value==='live')}>
+                  <option value="frames">Quadro a quadro</option>
+                  <option value="live">Tempo real</option>
+                </select>
+              </label>
+            )}
             {canChoose && (
               <label className="flex items-center justify-between gap-2 text-sm font-medium dark:text-white">
                 Formato
@@ -445,7 +469,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
               </label>
             )}
             <p className="text-xs text-slate-600 dark:text-slate-300">
-              A taxa de quadros é uma meta. Se o vídeo ficar com travamentos, tente 720p a 24 fps.
+              {precise ? 'Cada quadro é processado individualmente. A exportação pode demorar mais que o vídeo.' :
+                'Gravação em tempo real. A taxa de quadros depende do dispositivo.'}
             </p>
             {errorMsg && (
               <p
@@ -482,7 +507,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({ project, mediaMap, onC
               />
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Mantenha esta aba visível. A gravação acontece em tempo real e será interrompida se você trocar de aba.
+              {precise ? 'Processando quadro a quadro. Deixe esta tela aberta até concluir.' : 'Mantenha esta aba visível. Trocar de aba interrompe a gravação.'}
             </p>
             <button
               type="button"

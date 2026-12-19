@@ -8,6 +8,8 @@ import {
   Diamond,
   Download,
   ImagePlus,
+  Maximize2,
+  Minimize2,
   Keyboard,
   Layers,
   MessageSquareText,
@@ -115,6 +117,13 @@ const TOOLBAR_ITEMS: {
   activeBg: string;
 }[] = [
   {
+    id: 'media',
+    label: 'Mídia',
+    icon: ImagePlus,
+    iconColor: 'text-blue-500',
+    activeBg: 'bg-blue-50 dark:bg-blue-500/18 text-blue-700 dark:text-blue-300 ring-1 ring-blue-500/30',
+  },
+  {
     id: 'edit',
     label: 'Editar',
     icon: Scissors,
@@ -191,13 +200,6 @@ const TOOLBAR_ITEMS: {
     iconColor: 'text-orange-500',
     activeBg: 'bg-orange-50 dark:bg-orange-500/18 text-orange-700 dark:text-orange-300 ring-1 ring-orange-500/30',
   },
-  {
-    id: 'media',
-    label: 'Mídia',
-    icon: ImagePlus,
-    iconColor: 'text-blue-500',
-    activeBg: 'bg-blue-50 dark:bg-blue-500/18 text-blue-700 dark:text-blue-300 ring-1 ring-blue-500/30',
-  },
 ];
 
 export const VideoEditor: React.FC<VideoEditorProps> = ({
@@ -220,6 +222,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const [selection, setSelection] = useState<SelectionTarget>(
     initialProject.clips[0] ? { type: 'clip', id: initialProject.clips[0].id } : null,
   );
+  const [focusMode, setFocusMode] = useState(false);
+  const [lightPreview, setLightPreview] = useState(false);
+  const quickImport = useRef<HTMLInputElement>(null);
   const [magnet, setMagnet] = useState(true);
   const [timelineHeight, setTimelineHeight] = useState(248);
   const [zoomPxPerSec, setZoomPxPerSec] = useState(64);
@@ -232,8 +237,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const stageContainerRef = useRef<HTMLDivElement | null>(null);
-  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 });
+
   const mediaMapRef = useRef<LoadedMediaMap>(new Map());
   const frameCacheRef = useRef<VideoFrameCache>(new Map());
   const audioControllerRef = useRef<StudioAudioController | null>(null);
@@ -248,38 +252,14 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const totalDuration = useMemo(() => Math.max(0.1, getProjectDuration(project)), [project]);
   const previewDims = useMemo(() => getCanvasDimensions(project.aspectRatio, '720p'), [project.aspectRatio]);
 
-  useEffect(() => {
-    const el = stageContainerRef.current;
-    if (!el) return;
-    const measure = () => {
-      const style = window.getComputedStyle(el);
-      const padX = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
-      const padY = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-      setStageSize({
-        w: Math.max(0, el.clientWidth - padX),
-        h: Math.max(0, el.clientHeight - padY),
-      });
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  const fittedFrameStyle = useMemo<React.CSSProperties>(() => {
-    const ratio = previewDims.width / previewDims.height;
-    if (stageSize.w > 0 && stageSize.h > 0) {
-      const fittedW = stageSize.w / stageSize.h > ratio ? stageSize.h * ratio : stageSize.w;
-      const fittedH = fittedW / ratio;
-      return {
-        width: `${Math.floor(fittedW)}px`,
-        height: `${Math.floor(fittedH)}px`,
-      };
-    }
-    return {
-      aspectRatio: `${previewDims.width} / ${previewDims.height}`,
-    };
-  }, [previewDims.width, previewDims.height, stageSize.w, stageSize.h]);
+  const previewSize = useRef(previewDims);
+  previewSize.current = previewDims;
+  const ratio = previewDims.width / previewDims.height;
+  const fittedFrameStyle: React.CSSProperties = {
+    width: `min(100cqw, ${100 * ratio}cqh)`,
+    height: `min(100cqh, ${100 / ratio}cqw)`,
+    aspectRatio: String(ratio),
+  };
 
   useEffect(() => {
     onSaveProject(project);
@@ -310,15 +290,19 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
     const proj = projectRef.current;
     syncProjectVideos(proj, mediaMapRef.current, t, playing);
+    const previewDims = previewSize.current;
+    ctx.save();
+    ctx.scale(canvas.width / previewDims.width, canvas.height / previewDims.height);
     renderProjectFrame(
       ctx,
       proj,
       mediaMapRef.current,
       t,
-      canvas.width,
-      canvas.height,
+      previewDims.width,
+      previewDims.height,
       frameCacheRef.current,
     );
+    ctx.restore();
   }, []);
 
   // Preload image & video media elements whenever clip or overlay layer sources change
@@ -1500,6 +1484,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (exportOpen.current) return;
+      if (e.key === 'Escape' && focusMode) { setFocusMode(false); return; }
       const target = e.target as HTMLElement | null;
       if (target?.isContentEditable || target?.tagName === 'SELECT' || e.defaultPrevented) return;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
@@ -1558,6 +1543,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     handleSeek,
     selection,
     showShortcuts,
+    focusMode,
   ]);
 
   const handleSelectTool = (tool: EditorTool) => {
@@ -1752,7 +1738,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         if (e.currentTarget === e.target) setIsDragOver(false);
       }}
       onDrop={handleEditorDrop}
-      className="relative flex h-dvh flex-col overflow-hidden bg-[#F4F6FA] dark:bg-[#0D1018] text-slate-900 dark:text-[#F4F6FA] transition-colors duration-200"
+      data-focus={focusMode}
+      className="studio-workspace relative flex h-dvh flex-col overflow-hidden bg-[#F4F6FA] dark:bg-[#0D1018] text-slate-900 dark:text-[#F4F6FA] transition-colors duration-200"
     >
       {/* Desktop Drag-and-Drop Overlay */}
       {isDragOver && (
@@ -1868,8 +1855,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       {/* Main Middle Area: Desktop Split (Sidebar Inspector + Center Preview) | Mobile Stacked */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Desktop Left Inspector Panel */}
-        <aside className="hidden lg:flex w-[364px] shrink-0 flex-col border-r border-slate-200/85 dark:border-[#22283B] bg-white dark:bg-[#131723]">
-          <div className="grid grid-cols-4 gap-1 border-b border-slate-200/80 dark:border-[#22283B] p-2">
+        <aside className="hidden lg:flex w-[420px] shrink-0 border-r border-slate-200/85 dark:border-[#22283B] bg-white dark:bg-[#131723]">
+          <div className="studio-scroll flex w-20 shrink-0 flex-col gap-1 overflow-y-auto border-r border-slate-200/80 dark:border-[#22283B] p-1.5">
             {TOOLBAR_ITEMS.map((item) => {
               const Icon = item.icon;
               const active = activeTool === item.id;
@@ -1890,16 +1877,39 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               );
             })}
           </div>
-          <div className="studio-scroll flex-1 overflow-y-auto">
+          <div className="studio-scroll min-w-0 flex-1 overflow-y-auto">
             <ToolInspector {...inspectorProps} />
           </div>
         </aside>
 
         {/* Center Preview + Transport + Timeline Column */}
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
+          <div className="flex h-10 shrink-0 items-center justify-between gap-1 border-b border-slate-200 bg-white px-2 dark:border-[#262a37] dark:bg-[#131723]">
+            <input hidden ref={quickImport} type="file" accept="video/*,image/*,audio/*" multiple
+              onChange={e => {
+                if (e.target.files?.length) void handleImportMediaFiles(e.target.files);
+                e.target.value = '';
+              }} />
+            <button type="button" onClick={() => quickImport.current?.click()}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-[#c13821] dark:text-[#ff886c] hover:bg-orange-500/10">
+              <ImagePlus size={16}/> Adicionar
+            </button>
+            <span className="font-mono text-xs text-slate-500 dark:text-slate-300">{project.aspectRatio}</span>
+            <div className="flex items-center gap-1">
+              <button type="button" aria-pressed={lightPreview} title="Reduz a resolução durante a reprodução sem alterar o arquivo exportado"
+                onClick={()=>setLightPreview(v=>!v)}
+                className="h-8 rounded-lg bg-slate-100 px-2 text-xs font-medium dark:bg-white/10">
+                {lightPreview ? 'Prévia leve' : 'Prévia HD'}
+              </button>
+              <button type="button" onClick={()=>setFocusMode(v=>!v)} className="grid size-9 place-items-center rounded-lg hover:bg-slate-500/15"
+                aria-label={focusMode?'Voltar à edição':'Ampliar prévia'} title={focusMode?'Voltar à edição':'Ampliar prévia'}>
+                {focusMode?<Minimize2 size={17}/>:<Maximize2 size={17}/>}
+              </button>
+            </div>
+          </div>
           {/* Cinema Video Canvas Preview Stage + Direct Interactive Object Layer */}
           <div
-            ref={stageContainerRef}
+            style={{ containerType: 'size' }}
             onClick={() => setSelection(null)}
             className="relative flex min-h-0 flex-1 items-center justify-center bg-gradient-to-b from-[#1A2030] to-[#111520] dark:from-[#0C0F18] dark:to-[#080A10] p-3 sm:p-5"
           >
@@ -1912,9 +1922,9 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 data-testid="preview-canvas"
                 data-ratio={project.aspectRatio}
                 data-playing={isPlaying ? 'true' : 'false'}
-                width={previewDims.width}
-                height={previewDims.height}
-                className="h-full w-full rounded-2xl border border-white/15 bg-black shadow-[0_24px_60px_-20px_rgba(0,0,0,0.75)]"
+                width={Math.round(previewDims.width * (lightPreview && isPlaying ? 0.5 : 1))}
+                height={Math.round(previewDims.height * (lightPreview && isPlaying ? 0.5 : 1))}
+                className="h-full w-full bg-black shadow-[0_24px_60px_-20px_rgba(0,0,0,0.75)]"
               />
 
               <StageOverlay
@@ -1966,7 +1976,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           </div>
 
           {/* Playback Transport Controls Strip */}
-          <div className="flex h-[52px] shrink-0 items-center justify-between gap-2 overflow-x-auto studio-scroll border-t border-slate-200/85 dark:border-[#22283B] bg-white dark:bg-[#131723] px-2 xl:px-4">
+          <div className="studio-controls flex h-[52px] shrink-0 items-center justify-between gap-2 overflow-x-auto studio-scroll border-t border-slate-200/85 dark:border-[#22283B] bg-white dark:bg-[#131723] px-2 xl:px-4">
             <div className="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200 tabular-nums whitespace-nowrap">
               <span data-testid="current-time">{formatTimecode(currentTime)}</span>
               <span className="font-normal text-slate-400 dark:text-slate-500">
@@ -2064,7 +2074,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 onClick={handleCaptureSnapshot}
                 aria-label="Salvar foto deste quadro em PNG"
                 title="Salvar foto do quadro (PNG)"
-                className="hidden sm:flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#1E2436] hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#1E2436] hover:text-slate-900 dark:hover:text-white cursor-pointer"
               >
                 <Camera className="h-4 w-4" />
               </button>
@@ -2079,7 +2089,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 type="button"
                 onClick={() => setZoomPxPerSec((z) => Math.max(32, z - 16))}
                 aria-label="Diminuir zoom da linha do tempo"
-                className="hidden sm:flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#1E2436] hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#1E2436] hover:text-slate-900 dark:hover:text-white cursor-pointer"
               >
                 <ZoomOut className="h-4 w-4" />
               </button>
@@ -2088,7 +2098,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 title="Restaurar zoom da linha do tempo"
                 aria-label="Restaurar zoom da linha do tempo para 100%"
                 onClick={() => setZoomPxPerSec(64)}
-                className="hidden sm:block min-w-12 rounded-lg py-2 text-xs font-semibold tabular-nums hover:bg-violet-500/10"
+                className="block min-w-12 rounded-lg py-2 text-xs font-semibold tabular-nums hover:bg-violet-500/10"
               >
                 {Math.round(zoomPxPerSec / 64 * 100)}%
               </button>
@@ -2096,17 +2106,21 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 type="button"
                 onClick={() => setZoomPxPerSec((z) => Math.min(128, z + 16))}
                 aria-label="Aumentar zoom da linha do tempo"
-                className="hidden sm:flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#1E2436] hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#1E2436] hover:text-slate-900 dark:hover:text-white cursor-pointer"
               >
                 <ZoomIn className="h-4 w-4" />
               </button>
             </div>
           </div>
 
+        </main>
+      </div>
+
+      <section aria-label="Montagem" className="studio-montage shrink-0">
           {/* Multi-Track Timeline */}
           <TimelineDivider height={timelineHeight} resize={setTimelineHeight} />
           <div style={{ '--track-height': timelineHeight + 'px' } as React.CSSProperties}
-            className="h-[224px] sm:h-[var(--track-height)] sm:max-h-[max(208px,48dvh)] shrink-0">
+            className="h-[clamp(140px,28dvh,224px)] sm:h-[var(--track-height)] sm:max-h-[max(208px,48dvh)] shrink-0">
             <Timeline
               magnet={magnet}
               project={project}
@@ -2127,8 +2141,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               onUpdateAudioTimingLive={handleUpdateAudioTimingLive}
             />
           </div>
-        </main>
-      </div>
+      </section>
 
       {/* Mobile Bottom Ergonomic Thumb-Zone Toolbar */}
       <nav

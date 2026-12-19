@@ -210,3 +210,21 @@ input[type="range"].studio-slider::-moz-range-thumb {
     transition-duration: 0.01ms !important;
   }
 }
+
+.studio-workspace[data-focus="true"] > :is(header, nav, .studio-montage),
+.studio-workspace[data-focus="true"] aside {
+  display: none;
+}
+.studio-controls > * { flex-shrink: 0; }
+@media (width < 640px) {
+  .studio-montage > div > div { min-height: 0; }
+  .studio-controls { scrollbar-width: none; }
+  .studio-controls > :first-child span:nth-child(n+2) { display: none; }
+  .studio-workspace > header { height: 48px; padding-inline: 5px; }
+  .studio-workspace > header input { padding-inline: 2px; }
+  .studio-workspace > nav { padding-bottom: env(safe-area-inset-bottom); }
+}
+@media (height < 520px) {
+  .studio-montage > div:last-child { height: 108px; }
+  .studio-montage > div:last-child > div { min-height: 0; }
+}

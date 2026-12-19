@@ -219,10 +219,11 @@ export class StudioAudioController {
       layerTracks?: import('./types').LayerTrack[];
       includeVideoVoice?: boolean;
       prepareSuspended?: boolean;
+      offline?: OfflineAudioContext;
     },
   ): Promise<void> {
     this.stopAll();
-    const ctx = this.ensureContext(!options?.prepareSuspended);
+    const ctx = options?.offline ?? this.ensureContext(!options?.prepareSuspended);
     if (!ctx) return;
 
     const targetDest = destination ?? ctx.destination;

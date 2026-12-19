@@ -105,3 +105,25 @@ test('clampVideoTime stays safely inside video end boundary', () => {
   assert.equal(clampVideoTime(10.5, 10), 9.98);
   assert.equal(clampVideoTime(-1, 10), 0);
 });
+
+test('precise export seeks adjacent frames while normal scrubbing tolerates small drift', async () => {
+  const {syncProjectVideos} = await import('./videoSync');
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'HTMLVideoElement');
+  class Video {
+    currentTime = 0; duration = 3; playbackRate = 1; paused = true;
+    readyState = 4; seeking = false; ended = false; muted = true;
+  }
+  Object.defineProperty(globalThis, 'HTMLVideoElement', {configurable:true, value:Video});
+  try {
+    const media = new Video() as unknown as HTMLVideoElement;
+    const map = new Map([['test',media]]);
+    const project = {clips:[{kind:'video', src:'test', trimStart:0, trimEnd:3, speed:1, volume:100, transitionOut:'none'}]} as unknown as import('./types').VideoProject;
+    syncProjectVideos(project,map,1/30,false);
+    assert.equal(media.currentTime,0);
+    syncProjectVideos(project,map,1/30,false,{precise:true});
+    assert.equal(media.currentTime,1/30);
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis,'HTMLVideoElement',descriptor);
+    else Reflect.deleteProperty(globalThis,'HTMLVideoElement');
+  }
+});
