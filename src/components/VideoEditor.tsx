@@ -1,3 +1,4 @@
+import { importMedia } from '../editor/mediaStore';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -919,8 +920,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   );
 
   const handleImportLayerMediaFile = useCallback(
-    (file: File, trackId?: string) => {
-      const url = URL.createObjectURL(file);
+    async (file: File, trackId?: string) => {
+      const url = await importMedia(file).catch(() => null);
+      if (!url) {
+        notify('Não foi possível salvar a mídia. Verifique o espaço disponível.');
+        return;
+      }
       const isVideo = file.type.startsWith('video/');
       const cleanName = file.name.replace(/\.[^/.]+$/, '') || (isVideo ? 'Vídeo PiP' : 'Foto PiP');
 
@@ -1178,8 +1183,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   );
 
   const handleImportAudioFile = useCallback(
-    (file: File) => {
-      const url = URL.createObjectURL(file);
+    async (file: File) => {
+      const url = await importMedia(file).catch(() => null);
+      if (!url) {
+        notify('Não foi possível salvar a mídia. Verifique o espaço disponível.');
+        return;
+      }
       const audioEl = document.createElement('audio');
       audioEl.preload = 'metadata';
       audioEl.onloadedmetadata = () => {
@@ -2054,6 +2063,15 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 className="hidden sm:flex min-h-[36px] min-w-[36px] items-center justify-center rounded-xl text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#1E2436] hover:text-slate-900 dark:hover:text-white cursor-pointer"
               >
                 <ZoomOut className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                title="Restaurar zoom da linha do tempo"
+                aria-label="Restaurar zoom da linha do tempo para 100%"
+                onClick={() => setZoomPxPerSec(64)}
+                className="hidden sm:block min-w-12 rounded-lg py-2 text-xs font-semibold tabular-nums hover:bg-violet-500/10"
+              >
+                {Math.round(zoomPxPerSec / 64 * 100)}%
               </button>
               <button
                 type="button"

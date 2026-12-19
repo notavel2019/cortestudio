@@ -1,3 +1,4 @@
+import { serializeProjects } from './mediaStore';
 import { createDemoProject } from './presets';
 import { VideoProject } from './types';
 
@@ -25,9 +26,9 @@ export function loadProjects(): VideoProject[] {
 
 export function saveProjects(projects: VideoProject[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(projects));
+    localStorage.setItem(STORAGE_KEY, serializeProjects(projects));
   } catch {
-    // Ignore storage quota errors cleanly
+    queueMicrotask(() => window.dispatchEvent(new Event('studio-save-error')));
   }
 }
 

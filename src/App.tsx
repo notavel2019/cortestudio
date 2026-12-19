@@ -1,3 +1,4 @@
+import { importMedia, restoreMedia } from './editor/mediaStore';
 import { useCallback, useEffect, useState } from 'react';
 import { AccountTrialModal } from './components/AccountTrialModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -15,7 +16,15 @@ import { AspectRatio, VideoClip, VideoProject } from './editor/types';
 import { useAuthTrial } from './hooks/useAuthTrial';
 import { useStudioTheme } from './hooks/useTheme';
 
-function probeMediaFile(file: File): Promise<VideoClip | null> {
+async function probeMediaFile(file: File): Promise<VideoClip | null> {
+  if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) return null;
+  let src: string;
+  try {
+    src = await importMedia(file);
+  } catch {
+    window.dispatchEvent(new Event('studio-save-error'));
+    return null;
+  }
   return new Promise((resolve) => {
     const isVideo = file.type.startsWith('video/');
     const isImage = file.type.startsWith('image/');
@@ -24,7 +33,7 @@ function probeMediaFile(file: File): Promise<VideoClip | null> {
       return;
     }
 
-    const src = URL.createObjectURL(file);
+
     const cleanName = file.name.replace(/\.[^/.]+$/, '') || (isVideo ? 'Vídeo' : 'Foto');
 
     if (isImage) {
@@ -86,17 +95,30 @@ function probeMediaFile(file: File): Promise<VideoClip | null> {
 function CorteStudioApp() {
   const { theme, toggleTheme } = useStudioTheme();
   const authTrial = useAuthTrial();
-  const [projects, setProjects] = useState<VideoProject[]>(() => loadProjects());
-  const [activeProjectId, setActiveProjectId] = useState<string | null>(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('autostart') === '1') {
-        const list = loadProjects();
-        return list[0]?.id ?? null;
+  const [projects, setProjects] = useState<VideoProject[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+  const [warning, setWarning] = useState('');
+  useEffect(() => {
+    let active = true;
+    const warn = () => setWarning('Falha ao salvar neste navegador. Verifique o espaço disponível antes de continuar.');
+    window.addEventListener('studio-save-error', warn);
+    restoreMedia(loadProjects()).then(result => {
+      if (!active) return;
+      setProjects(result.projects);
+      if (result.missing) setWarning('Há mídias indisponíveis. Reimporte os arquivos originais.');
+      if (new URLSearchParams(window.location.search).get('autostart') === '1') {
+        setActiveProjectId(result.projects[0]?.id ?? null);
       }
-    }
-    return null;
-  });
+      setReady(true);
+    }).catch(() => {
+      if (active) setWarning('Não foi possível abrir as mídias locais. Recarregue a página para tentar novamente.');
+    });
+    return () => {
+      active = false;
+      window.removeEventListener('studio-save-error', warn);
+    };
+  }, []);
 
   const [accountModalOpen, setAccountModalOpen] = useState(false);
   const [accountModalMode, setAccountModalMode] = useState<'auth' | 'upgrade' | 'account'>('auth');
@@ -247,8 +269,12 @@ function CorteStudioApp() {
           : 'Conta'
     : '7 dias grátis';
 
+  if (!ready) return <p role="status" className="p-6">{warning || 'Abrindo projetos locais…'}</p>;
   return (
     <>
+      {warning && <div role="alert" className="fixed top-2 left-1/2 -translate-x-1/2 z-[9999] rounded-lg bg-amber-100 text-amber-950 shadow-lg p-3">
+        {warning} <button className="underline" onClick={() => setWarning('')}>Fechar</button>
+      </div>}
       {activeProject ? (
         <VideoEditor
           key={activeProject.id}

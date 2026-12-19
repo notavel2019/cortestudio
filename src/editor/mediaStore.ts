@@ -1,0 +1,68 @@
+// Project JSON holds stable local keys. Blob URLs only live in the current page.
+const keys = new Map<string, string>();
+const prefix = 'local-media:';
+let database: Promise<IDBDatabase> | undefined;
+
+function openStore() {
+  if (!database) {
+    database = new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('cortestudio-media', 1);
+      request.onupgradeneeded = () => request.result.createObjectStore('files');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    database.catch(() => { database = undefined; });
+  }
+  return database;
+}
+
+export async function importMedia(file: File) {
+  const db = await openStore();
+  const key = prefix + crypto.randomUUID();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction('files', 'readwrite');
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+    tx.objectStore('files').add(file, key);
+  });
+  return makeUrl(file, key);
+}
+
+function makeUrl(file: Blob, key: string) {
+  const url = URL.createObjectURL(file);
+  keys.set(url, key);
+  return url;
+}
+
+export function serializeProjects(projects: unknown) {
+  return JSON.stringify(projects, (field, value) =>
+    field === 'src' ? keys.get(value) ?? value : value);
+}
+
+export async function restoreMedia<T>(projects: T) {
+  const sources = new Set<string>();
+  JSON.stringify(projects, (field, value) => {
+    if (field === 'src' && typeof value === 'string') sources.add(value);
+    return value;
+  });
+  const urls = new Map<string, string>();
+  let missing = false;
+  await Promise.all([...sources].map(async key => {
+    if (key.startsWith('blob:')) {
+      missing = true;
+      return;
+    }
+    if (!key.startsWith(prefix)) return;
+    const db = await openStore();
+    const file = await new Promise<Blob | undefined>((resolve, reject) => {
+      const request = db.transaction('files').objectStore('files').get(key);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    if (file) urls.set(key, makeUrl(file, key));
+    else missing = true;
+  }));
+  const restored: T = JSON.parse(JSON.stringify(projects), (field, value) =>
+    field === 'src' ? urls.get(value) ?? value : value);
+  return { projects: restored, missing };
+}

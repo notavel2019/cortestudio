@@ -1,3 +1,5 @@
+import AudioWaveform from './AudioWaveform';
+import { zoomScroll } from '../editor/timelineView';
 import React, { useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
@@ -353,6 +355,17 @@ export const Timeline: React.FC<TimelineProps> = ({
       );
     });
   };
+
+  const previousZoom = useRef(zoomPxPerSec);
+  React.useLayoutEffect(() => {
+    const viewport = scrollContainerRef.current;
+    const ruler = rulerTrackRef.current;
+    const before = previousZoom.current;
+    previousZoom.current = zoomPxPerSec;
+    if (!viewport || !ruler || before === zoomPxPerSec) return;
+    const header = ruler.getBoundingClientRect().left - viewport.getBoundingClientRect().left + viewport.scrollLeft;
+    viewport.scrollLeft = zoomScroll(viewport.scrollLeft, viewport.clientWidth - header, currentTime, before, zoomPxPerSec);
+  }, [zoomPxPerSec, currentTime]);
 
   const playheadLeft = currentTime * zoomPxPerSec;
 
@@ -1143,7 +1156,6 @@ export const Timeline: React.FC<TimelineProps> = ({
                 const leftPx = aud.startTime * zoomPxPerSec;
                 const widthPx = Math.max(52, aud.duration * zoomPxPerSec);
                 const isSelected = selection?.type === 'audio' && selection.id === aud.id;
-                const bars = Math.min(120, Math.max(12, Math.floor(widthPx / 7)));
                 const isLoopable = aud.sourceType === 'synth' && !aud.synthId?.startsWith('sfx-');
                 return (
                   <div
@@ -1224,23 +1236,9 @@ export const Timeline: React.FC<TimelineProps> = ({
                       <span className="relative z-10 truncate text-[11px] font-semibold">
                         {aud.name} {aud.muted ? '(Mudo)' : ''}
                       </span>
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-1 bottom-1 flex h-4 items-end justify-between opacity-40"
-                      >
-                        {Array.from({ length: bars }).map((_, bi) => {
-                          const h = 22 + (Math.sin(bi * 1.15) * 0.5 + 0.5) * 78;
-                          return (
-                            <span
-                              key={bi}
-                              style={{ height: `${Math.round(h)}%` }}
-                              className={`w-[2px] rounded-full ${
-                                isSelected ? 'bg-white' : 'bg-emerald-600 dark:bg-emerald-300'
-                              }`}
-                            />
-                          );
-                        })}
-                      </div>
+                      {aud.sourceType === 'file' && aud.src && (
+                        <AudioWaveform src={aud.src} start={aud.trimStart} duration={aud.duration} width={widthPx} />
+                      )}
                     </button>
 
                     <button
