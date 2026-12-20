@@ -1,4 +1,4 @@
-import { videoDuration, UnsupportedVideo } from './editor/videoDuration';
+import { prepareVideoImport, UnsupportedVideo } from './editor/videoDuration';
 import { importMedia, restoreMedia, prepareForEditing } from './editor/mediaStore';
 import { useCallback, useEffect, useState } from 'react';
 import { AccountTrialModal } from './components/AccountTrialModal';
@@ -20,7 +20,8 @@ import { useStudioTheme } from './hooks/useTheme';
 async function probeMediaFile(file: File): Promise<VideoClip | null> {
   if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) return null;
   const isVideo = file.type.startsWith('video/');
-  const seconds = isVideo ? await videoDuration(file) : null;
+  let seconds: number | null = null;
+  if (isVideo) ({file,duration:seconds} = await prepareVideoImport(file));
   if (isVideo && !seconds) return null;
   let src: string;
   try {
@@ -81,11 +82,17 @@ function CorteStudioApp() {
   const [projects, setProjects] = useState<VideoProject[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [hevcProgress,setHevcProgress] = useState<number | null>(null);
   const [editProgress, setEditProgress] = useState<number | null>(null);
   useEffect(() => {
     const update = (event: Event) => setEditProgress((event as CustomEvent<number | null>).detail);
+    const convert = (event: Event) => setHevcProgress((event as CustomEvent<number | null>).detail);
+    window.addEventListener('studio-hevc-progress',convert);
     window.addEventListener('studio-video-progress', update);
-    return () => window.removeEventListener('studio-video-progress', update);
+    return () => {
+      window.removeEventListener('studio-video-progress', update);
+      window.removeEventListener('studio-hevc-progress',convert);
+    };
   }, []);
   const [warning, setWarning] = useState('');
   useEffect(() => {
@@ -297,11 +304,15 @@ function CorteStudioApp() {
   if (!ready) return <p role="status" className="p-6">{warning || 'Abrindo projetos locais…'}</p>;
   return (
     <>
-      {editProgress !== null && <div className="fixed inset-0 z-[10000] grid place-items-center bg-black/70">
+      {(hevcProgress ?? editProgress) !== null && <div className="fixed inset-0 z-[10000] grid place-items-center bg-black/70">
         <div role="status" className="rounded-2xl bg-slate-900 text-white p-6">
-          Preparando WebM para os cortes… {editProgress}%
-          <progress className="block w-full mt-3 accent-teal-400" value={editProgress} max={100} />
+          {hevcProgress !== null ? 'Convertendo HEVC para H.264' : 'Preparando vídeo para edição'}… {hevcProgress ?? editProgress}%
+          <progress className="block w-full mt-3 accent-teal-400" value={hevcProgress ?? editProgress ?? 0} max={100} />
           <p className="text-sm mt-2">Mantenha a aba aberta. O original será preservado.</p>
+          {hevcProgress !== null && <>
+            <p className="text-sm mt-1">Cópia local de até 720p. Pode levar alguns minutos.</p>
+            <button type="button" className="mt-4 underline" onClick={()=>window.dispatchEvent(new Event('studio-hevc-cancel'))}>Cancelar conversão</button>
+          </>}
         </div>
       </div>}
       {warning && <div role="alert" className="fixed top-2 left-1/2 -translate-x-1/2 z-[9999] rounded-lg bg-amber-100 text-amber-950 shadow-lg p-3">

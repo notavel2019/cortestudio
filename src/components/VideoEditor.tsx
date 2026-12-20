@@ -1,4 +1,4 @@
-import { videoDuration, UnsupportedVideo } from '../editor/videoDuration';
+import { prepareVideoImport, UnsupportedVideo } from '../editor/videoDuration';
 import { PipBar } from './PipBar';
 import { TimelineDivider } from './TimelineDivider';
 import { importMedia, prepareForEditing } from '../editor/mediaStore';
@@ -949,7 +949,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     async (file: File, trackId?: string) => {
       const isVideo = file.type.startsWith('video/');
       let duration;
-      try { duration = isVideo ? await videoDuration(file) : null; }
+      try { if (isVideo) ({file,duration} = await prepareVideoImport(file)); }
       catch (error) {
         notify(error instanceof UnsupportedVideo ? error.message : 'Não foi possível abrir o vídeo.');
         return;
