@@ -25,6 +25,8 @@ export async function fileDuration(file: Blob): Promise<number | null> {
   }
 }
 
+export class UnsupportedVideo extends Error {}
+
 export async function videoDuration(file: Blob): Promise<number | null> {
   const video = document.createElement('video');
   const url = URL.createObjectURL(file);
@@ -38,6 +40,20 @@ export async function videoDuration(file: Blob): Promise<number | null> {
       video.onerror=()=>finish(NaN);
       video.src=url;
     });
+    // Chrome may accept the AAC track while ignoring an unsupported video track.
+    if ((file.type === 'video/mp4' || (file instanceof File && /\.mp4$/i.test(file.name))) &&
+        (video.error || (video.readyState >= 1 && !video.videoWidth))) {
+      const { Input, BlobSource, ALL_FORMATS } = await import('mediabunny');
+      const input = new Input({formats:ALL_FORMATS, source:new BlobSource(file)});
+      let codec;
+      try {
+        codec = await (await input.getPrimaryVideoTrack())?.getCodec();
+      } catch { /* Fall back to the generic MP4 message. */ }
+      finally { input.dispose(); }
+      const format = codec === 'hevc' ? 'HEVC (H.265)' : 'deste MP4';
+      throw new UnsupportedVideo('O navegador não conseguiu abrir a imagem ' + format +
+        '. Converta o vídeo para MP4 com vídeo H.264 e áudio AAC e importe a cópia.');
+    }
     if (validDuration(native) && native > .4 && native !== 6) return native;
     // MediaRecorder WebM and fragmented files may report Infinity or zero.
     return (await fileDuration(file)) ?? (validDuration(native) ? native : null);

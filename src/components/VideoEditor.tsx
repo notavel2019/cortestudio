@@ -1,4 +1,4 @@
-import { videoDuration } from '../editor/videoDuration';
+import { videoDuration, UnsupportedVideo } from '../editor/videoDuration';
 import { PipBar } from './PipBar';
 import { TimelineDivider } from './TimelineDivider';
 import { importMedia, prepareForEditing } from '../editor/mediaStore';
@@ -948,7 +948,12 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   const handleImportLayerMediaFile = useCallback(
     async (file: File, trackId?: string) => {
       const isVideo = file.type.startsWith('video/');
-      const duration = isVideo ? await videoDuration(file) : null;
+      let duration;
+      try { duration = isVideo ? await videoDuration(file) : null; }
+      catch (error) {
+        notify(error instanceof UnsupportedVideo ? error.message : 'Não foi possível abrir o vídeo.');
+        return;
+      }
       if (isVideo && (!duration || duration <= 0.3)) {
         notify('Vídeo indisponível ou curto demais. Tente outro arquivo.');
         return;

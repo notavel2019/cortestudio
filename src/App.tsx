@@ -1,4 +1,4 @@
-import { videoDuration } from './editor/videoDuration';
+import { videoDuration, UnsupportedVideo } from './editor/videoDuration';
 import { importMedia, restoreMedia, prepareForEditing } from './editor/mediaStore';
 import { useCallback, useEffect, useState } from 'react';
 import { AccountTrialModal } from './components/AccountTrialModal';
@@ -137,9 +137,17 @@ function CorteStudioApp() {
   }, [authTrial.trial, authTrial.user]);
 
   const probeMediaFiles = useCallback(async (files: FileList): Promise<VideoClip[]> => {
-    const results = await Promise.all(Array.from(files).map(probeMediaFile));
+    const issues: string[] = [];
+    const results = await Promise.all(Array.from(files).map(async file => {
+      try { return await probeMediaFile(file); }
+      catch (error) {
+        if (error instanceof UnsupportedVideo) issues.push(file.name + ' — ' + error.message);
+        return null;
+      }
+    }));
     const failed = Array.from(files).filter((_,i)=>!results[i]);
-    if (failed.length) setWarning('Não foi possível importar ' + failed.map(f=>f.name).join(', ') +
+    if (issues.length) setWarning(issues.join(" "));
+    else if (failed.length) setWarning('Não foi possível importar ' + failed.map(f=>f.name).join(', ') +
       '. Confira o formato do arquivo e o espaço disponível neste navegador.');
     return results.filter((c): c is VideoClip => c !== null);
   }, []);
