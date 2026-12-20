@@ -81,6 +81,12 @@ function CorteStudioApp() {
   const [projects, setProjects] = useState<VideoProject[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [editProgress, setEditProgress] = useState<number | null>(null);
+  useEffect(() => {
+    const update = (event: Event) => setEditProgress((event as CustomEvent<number | null>).detail);
+    window.addEventListener('studio-video-progress', update);
+    return () => window.removeEventListener('studio-video-progress', update);
+  }, []);
   const [warning, setWarning] = useState('');
   useEffect(() => {
     let active = true;
@@ -279,10 +285,17 @@ function CorteStudioApp() {
           : 'Conta'
     : '7 dias grátis';
 
-  if (activeProject && activeProject.id!==openedId) return <p role="status" className="p-6 dark:text-white dark:bg-slate-950 min-h-dvh">Preparando vídeo para edição…</p>;
+  if (activeProject && activeProject.id!==openedId) return <p role="status" className="p-6 dark:text-white dark:bg-slate-950 min-h-dvh">Preparando vídeo para edição… {editProgress !== null && editProgress + '%'}</p>;
   if (!ready) return <p role="status" className="p-6">{warning || 'Abrindo projetos locais…'}</p>;
   return (
     <>
+      {editProgress !== null && <div className="fixed inset-0 z-[10000] grid place-items-center bg-black/70">
+        <div role="status" className="rounded-2xl bg-slate-900 text-white p-6">
+          Preparando WebM para os cortes… {editProgress}%
+          <progress className="block w-full mt-3 accent-teal-400" value={editProgress} max={100} />
+          <p className="text-sm mt-2">Mantenha a aba aberta. O original será preservado.</p>
+        </div>
+      </div>}
       {warning && <div role="alert" className="fixed top-2 left-1/2 -translate-x-1/2 z-[9999] rounded-lg bg-amber-100 text-amber-950 shadow-lg p-3">
         {warning} <button className="underline" onClick={() => setWarning('')}>Fechar</button>
       </div>}
