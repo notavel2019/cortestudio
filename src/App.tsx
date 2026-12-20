@@ -1,5 +1,5 @@
 import { videoDuration } from './editor/videoDuration';
-import { importMedia, restoreMedia } from './editor/mediaStore';
+import { importMedia, restoreMedia, prepareForEditing } from './editor/mediaStore';
 import { useCallback, useEffect, useState } from 'react';
 import { AccountTrialModal } from './components/AccountTrialModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -25,6 +25,7 @@ async function probeMediaFile(file: File): Promise<VideoClip | null> {
   let src: string;
   try {
     src = await importMedia(file);
+    if (isVideo) src = await prepareForEditing(src);
   } catch {
     window.dispatchEvent(new Event('studio-save-error'));
     return null;
@@ -245,6 +246,29 @@ function CorteStudioApp() {
     ? projects.find((p) => p.id === activeProjectId) ?? null
     : null;
 
+  // Only prepare the project being opened. Split clips share one indexed URL.
+  const [openedId,setOpenedId] = useState<string|null>(null);
+  useEffect(()=>{
+    let live=true;
+    const project=projects.find(p=>p.id===activeProjectId);
+    if (!project || openedId===activeProjectId) {
+      if (!project) setOpenedId(null);
+      return;
+    }
+    const prepare = async () => {
+      const urls=new Map<string,string>();
+      for (const clip of project.clips) {
+        if (!live) return;
+        if (clip.kind==='video' && !urls.has(clip.src)) urls.set(clip.src,await prepareForEditing(clip.src));
+      }
+      if (!live) return;
+      setProjects(prev=>prev.map(p=>p.id===project.id ? {...p,clips:p.clips.map(c=>({...c,src:urls.get(c.src) ?? c.src}))} : p));
+      setOpenedId(project.id);
+    };
+    void prepare();
+    return ()=>{live=false;};
+  },[activeProjectId,openedId,projects]);
+
   const editorAccountLabel = authTrial.user
     ? authTrial.trial?.status === 'trial_active'
       ? `${authTrial.trial.daysRemaining}d grátis`
@@ -255,6 +279,7 @@ function CorteStudioApp() {
           : 'Conta'
     : '7 dias grátis';
 
+  if (activeProject && activeProject.id!==openedId) return <p role="status" className="p-6 dark:text-white dark:bg-slate-950 min-h-dvh">Preparando vídeo para edição…</p>;
   if (!ready) return <p role="status" className="p-6">{warning || 'Abrindo projetos locais…'}</p>;
   return (
     <>

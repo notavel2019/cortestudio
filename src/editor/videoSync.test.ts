@@ -127,3 +127,15 @@ test('precise export seeks adjacent frames while normal scrubbing tolerates smal
     else Reflect.deleteProperty(globalThis,'HTMLVideoElement');
   }
 });
+
+test('a silence cut on the same WebM skips even a short gap without repeatedly seeking', () => {
+  const input = {isPlaying:true,isFrozen:false, targetTime:3.35,duration:7,
+    playbackRate:1,videoCurrentTime:3,videoPaused:false,videoSeeking:false,
+    videoReadyState:4,videoPlaybackRate:1,videoEnded:false,changedClip:true};
+  assert.equal(computeVideoSyncAction(input).seekTo,3.35);
+  assert.equal(computeVideoSyncAction({...input,changedClip:false}).seekTo,null);
+  assert.equal(computeVideoSyncAction({...input,videoSeeking:true}).seekTo,null);
+  const ended = computeVideoSyncAction({...input,videoEnded:true,videoPaused:true,videoCurrentTime:7});
+  assert.equal(ended.shouldPlay,true);
+  assert.equal(ended.seekTo,3.35);
+});

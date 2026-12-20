@@ -1,7 +1,7 @@
 import { videoDuration } from '../editor/videoDuration';
 import { PipBar } from './PipBar';
 import { TimelineDivider } from './TimelineDivider';
-import { importMedia } from '../editor/mediaStore';
+import { importMedia, prepareForEditing } from '../editor/mediaStore';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
@@ -402,9 +402,37 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
     let rafId = 0;
     let lastUiSync = 0;
+    let waitingSince: number | null = null;
+    const audio = audioControllerRef.current;
+    const resumeMix = () => {
+      if (waitingSince !== null) audio.setBuffering(false);
+      waitingSince = null;
+    };
 
     const loop = (now: number) => {
-      const elapsed = (now - playStartWallRef.current) / 1000;
+      // Hold the edit clock while Chrome seeks across a cut. Otherwise a
+      // slow decoder can be sent to a newer timestamp before it shows a frame.
+      const span = resolveFrameAtTime(projectRef.current.clips,currentTimeRef.current).currentSpan;
+      const video = span?.clip.kind === 'video' ? mediaMapRef.current.get(span.clip.src) : null;
+      if (video instanceof HTMLVideoElement && (video.seeking || video.readyState < 2)) {
+        if (waitingSince === null) {
+          waitingSince = now;
+          audio.setBuffering(true);
+        }
+        if (video.error || now - waitingSince > 10000) {
+          resumeMix();
+          setIsPlaying(false);
+          notify('O navegador não conseguiu ler este trecho. Tente reabrir o projeto.');
+          return;
+        }
+        rafId = requestAnimationFrame(loop);
+        return;
+      }
+      if (waitingSince !== null) {
+        playStartWallRef.current += now - waitingSince;
+        resumeMix();
+      }
+      const elapsed = Math.max(0, now - playStartWallRef.current) / 1000;
       const nextT = playStartTimeRef.current + elapsed;
 
       if (nextT >= totalDuration) {
@@ -431,10 +459,11 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
     return () => {
       cancelAnimationFrame(rafId);
+      resumeMix();
       pauseAllVideos(mediaMapRef.current);
       audioControllerRef.current?.stopAll();
     };
-  }, [isPlaying, totalDuration, drawAtTime]);
+  }, [isPlaying, totalDuration, drawAtTime, notify]);
 
   const handleSeek = useCallback(
     (t: number) => {
@@ -932,7 +961,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       handleAddOverlayLayer(trackId, {
         kind: isVideo ? 'video' : 'image',
         name: file.name.replace(/\.[^/.]+$/, '') || (isVideo ? 'Vídeo PiP' : 'Foto PiP'),
-        src: url,
+        src: isVideo ? await prepareForEditing(url) : url,
         sourceDuration: duration ?? undefined,
       });
     },

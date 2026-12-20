@@ -1,3 +1,4 @@
+import { computeClipSpans } from './timelineEngine';
 import { AudioClip, SynthTrackId } from './types';
 
 // Deterministic procedural Web Audio synthesizer for built-in royalty-free background tracks
@@ -186,6 +187,12 @@ export class StudioAudioController {
     return this.ctx;
   }
 
+  public setBuffering(waiting:boolean):void {
+    if (!this.ctx || this.ctx.state === 'closed') return;
+    const action = waiting ? this.ctx.suspend() : this.ctx.resume();
+    void action.catch(()=>{});
+  }
+
   public stopAll(): void {
     for (const src of this.activeSources) {
       try {
@@ -297,13 +304,8 @@ export class StudioAudioController {
       }
       chainTail.connect(targetDest);
 
-      let cursor = 0;
-      for (const vc of options.videoClips) {
-        const effDur = Math.max(0.1, (vc.trimEnd - vc.trimStart) / Math.max(0.25, vc.speed || 1));
-        const spanStart = cursor;
-        const spanEnd = cursor + effDur;
-        cursor = spanEnd;
-
+      for (const {clip:vc, timelineStart:spanStart, timelineEnd:spanEnd, effectiveDuration:effDur}
+        of computeClipSpans(options.videoClips)) {
         if (vc.kind !== 'video' || vc.muted || vc.volume <= 0 || vc.freezeFrameTime !== undefined) continue;
         if (spanEnd <= startTimelineTime) continue;
 

@@ -30,8 +30,31 @@ export async function importMedia(file: File) {
   return makeUrl(file, key);
 }
 
+const webmSources = new Map<string, Blob>();
+const prepared = new Map<string,Promise<string>>();
+
+export function prepareForEditing(src:string):Promise<string> {
+  const file = webmSources.get(src);
+  const key = keys.get(src);
+  if (!file || !key) return Promise.resolve(src);
+  const pending = prepared.get(src);
+  if (pending) return pending;
+  const task = import('./seekableVideo').then(async ({indexWebM})=>{
+    const indexed = await indexWebM(file);
+    if (indexed === file) return src;
+    const url = URL.createObjectURL(indexed);
+    keys.set(url,key);
+    return url;
+  }).catch(()=>src);
+  prepared.set(src,task);
+  return task;
+}
+
 function makeUrl(file: Blob, key: string) {
   const url = URL.createObjectURL(file);
+  if (/^video\/webm/i.test(file.type) || (file instanceof File && /\.webm$/i.test(file.name))) {
+    webmSources.set(url,file);
+  }
   keys.set(url, key);
   return url;
 }

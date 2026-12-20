@@ -13,6 +13,7 @@ export interface VideoSyncInput {
   videoReadyState: number;
   videoPlaybackRate: number;
   videoEnded: boolean;
+  changedClip?: boolean;
 }
 
 export interface VideoSyncAction {
@@ -66,9 +67,9 @@ export function computeVideoSyncAction(input: VideoSyncInput): VideoSyncAction {
   const needsInitialOrHardSeek =
     input.videoReadyState >= 1 &&
     !input.videoSeeking &&
-    (input.videoPaused ? drift > 0.08 : drift > playingDriftTolerance);
+    drift > (input.changedClip ? 0.015 : input.videoPaused ? 0.08 : playingDriftTolerance);
 
-  const shouldPlay = input.videoPaused && !input.videoEnded && input.videoReadyState >= 1;
+  const shouldPlay = input.videoPaused && (!input.videoEnded || needsInitialOrHardSeek) && input.videoReadyState >= 1;
 
   return {
     shouldPlay,
@@ -84,6 +85,10 @@ export interface SyncVideosOptions {
   precise?: boolean;
 }
 
+// Silence cuts keep the same URL. A new clip on that element must not inherit
+// the drift tolerance used for continuous playback.
+const activeClip = new WeakMap<HTMLVideoElement, string>();
+
 function applyVideoSync(
   video: HTMLVideoElement,
   targetTime: number,
@@ -93,6 +98,7 @@ function applyVideoSync(
   muted: boolean,
   volume: number,
   precise = false,
+  changedClip = false,
 ) {
   const action = computeVideoSyncAction({
     isPlaying,
@@ -106,6 +112,7 @@ function applyVideoSync(
     videoReadyState: video.readyState,
     videoPlaybackRate: video.playbackRate,
     videoEnded: video.ended,
+    changedClip,
   });
 
   if (action.setPlaybackRate !== null) {
@@ -175,6 +182,8 @@ export function syncProjectVideos(
       activeVideos.add(vid);
       const isFrozen = clip.freezeFrameTime !== undefined;
       const targetTime = isFrozen ? clip.freezeFrameTime! : frame.currentMediaTime;
+      const changedClip = activeClip.get(vid) !== clip.id;
+      if (!vid.seeking && vid.readyState >= 1) activeClip.set(vid,clip.id);
       const voiceMult = (project.audioMix?.voiceVolume ?? 100) / 100;
       applyVideoSync(
         vid,
@@ -185,6 +194,7 @@ export function syncProjectVideos(
         forceMuted || clip.muted || voiceMult <= 0,
         (clip.volume / 100) * voiceMult,
         options.precise,
+        changedClip,
       );
     }
   }
