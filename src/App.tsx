@@ -1,3 +1,4 @@
+import { videoDuration } from './editor/videoDuration';
 import { importMedia, restoreMedia } from './editor/mediaStore';
 import { useCallback, useEffect, useState } from 'react';
 import { AccountTrialModal } from './components/AccountTrialModal';
@@ -18,6 +19,9 @@ import { useStudioTheme } from './hooks/useTheme';
 
 async function probeMediaFile(file: File): Promise<VideoClip | null> {
   if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) return null;
+  const isVideo = file.type.startsWith('video/');
+  const seconds = isVideo ? await videoDuration(file) : null;
+  if (isVideo && !seconds) return null;
   let src: string;
   try {
     src = await importMedia(file);
@@ -25,71 +29,49 @@ async function probeMediaFile(file: File): Promise<VideoClip | null> {
     window.dispatchEvent(new Event('studio-save-error'));
     return null;
   }
-  return new Promise((resolve) => {
-    const isVideo = file.type.startsWith('video/');
-    const isImage = file.type.startsWith('image/');
-    if (!isVideo && !isImage) {
-      resolve(null);
-      return;
-    }
-
-
-    const cleanName = file.name.replace(/\.[^/.]+$/, '') || (isVideo ? 'Vídeo' : 'Foto');
-
-    if (isImage) {
-      resolve({
-        id: generateUid('clip'),
-        name: cleanName,
-        kind: 'image',
-        src,
-        sourceDuration: 10,
-        trimStart: 0,
-        trimEnd: 4,
-        speed: 1,
-        volume: 100,
-        muted: false,
-        rotation: 0,
-        flipH: false,
-        scale: 1,
-        fitMode: 'cover',
-        kenBurns: 'zoom-in',
-        filters: { ...DEFAULT_FILTERS },
-        transitionOut: 'none',
-        transitionDuration: 0.5,
-      });
-      return;
-    }
-
-    const video = document.createElement('video');
-    video.preload = 'metadata';
-    video.muted = true;
-    video.onloadedmetadata = () => {
-      const dur = Number.isFinite(video.duration) && video.duration > 0.4 ? video.duration : 6;
-      const safeDur = Number(dur.toFixed(2));
-      resolve({
-        id: generateUid('clip'),
-        name: cleanName,
-        kind: 'video',
-        src,
-        sourceDuration: safeDur,
-        trimStart: 0,
-        trimEnd: safeDur,
-        speed: 1,
-        volume: 100,
-        muted: false,
-        rotation: 0,
-        flipH: false,
-        scale: 1,
-        fitMode: 'cover',
-        kenBurns: 'none',
-        filters: { ...DEFAULT_FILTERS },
-        transitionOut: 'none',
-        transitionDuration: 0.5,
-      });
+  const cleanName = file.name.replace(/\.[^/.]+$/, '') || (isVideo ? 'Vídeo' : 'Foto');
+  if (!seconds) {
+    return {
+      id: generateUid('clip'),
+      name: cleanName,
+      kind: 'image',
+      src,
+      sourceDuration: 10,
+      trimStart: 0,
+      trimEnd: 4,
+      speed: 1,
+      volume: 100,
+      muted: false,
+      rotation: 0,
+      flipH: false,
+      scale: 1,
+      fitMode: 'cover',
+      kenBurns: 'zoom-in',
+      filters: { ...DEFAULT_FILTERS },
+      transitionOut: 'none',
+      transitionDuration: 0.5,
     };
-    video.onerror = () => resolve(null);
-    video.src = src;
-  });
+  }
+  return {
+    id: generateUid('clip'),
+    name: cleanName,
+    kind: 'video',
+    src,
+    sourceDuration: seconds,
+    trimStart: 0,
+    trimEnd: seconds,
+    speed: 1,
+    volume: 100,
+    muted: false,
+    rotation: 0,
+    flipH: false,
+    scale: 1,
+    fitMode: 'cover',
+    kenBurns: 'none',
+    filters: { ...DEFAULT_FILTERS },
+    transitionOut: 'none',
+    transitionDuration: 0.5,
+  };
 }
 
 function CorteStudioApp() {
@@ -149,6 +131,9 @@ function CorteStudioApp() {
 
   const probeMediaFiles = useCallback(async (files: FileList): Promise<VideoClip[]> => {
     const results = await Promise.all(Array.from(files).map(probeMediaFile));
+    const failed = Array.from(files).filter((_,i)=>!results[i]);
+    if (failed.length) setWarning('Não foi possível importar ' + failed.map(f=>f.name).join(', ') +
+      '. Confira o formato do arquivo e o espaço disponível neste navegador.');
     return results.filter((c): c is VideoClip => c !== null);
   }, []);
 
@@ -160,6 +145,7 @@ function CorteStudioApp() {
     async (files: FileList, aspectRatio: AspectRatio) => {
       if (!ensureCanEdit()) return;
       const clips = await probeMediaFiles(files);
+      if (!clips.length) return;
       const id = generateUid('proj');
       const newProj: VideoProject = {
         id,

@@ -1,3 +1,5 @@
+import { fileDuration, repairLegacyClip } from './videoDuration';
+import type { VideoProject } from './types';
 // Project JSON holds stable local keys. Blob URLs only live in the current page.
 const keys = new Map<string, string>();
 const prefix = 'local-media:';
@@ -40,6 +42,15 @@ export function serializeProjects(projects: unknown) {
 }
 
 export async function restoreMedia<T>(projects: T) {
+  const checks = new Set<string>();
+  const durations = new Map<string,number>();
+  if (Array.isArray(projects)) {
+    for (const project of projects as VideoProject[]) {
+      for (const clip of project.clips ?? []) {
+        if (clip.kind === 'video' && clip.sourceDuration === 6 && clip.src?.startsWith(prefix)) checks.add(clip.src);
+      }
+    }
+  }
   const sources = new Set<string>();
   JSON.stringify(projects, (field, value) => {
     if (field === 'src' && typeof value === 'string') sources.add(value);
@@ -59,10 +70,22 @@ export async function restoreMedia<T>(projects: T) {
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(request.error);
     });
-    if (file) urls.set(key, makeUrl(file, key));
+    if (file) {
+      const url=makeUrl(file,key);
+      urls.set(key,url);
+      if (checks.has(key)) {
+        const duration=await fileDuration(file);
+        if (duration) durations.set(url,duration);
+      }
+    }
     else missing = true;
   }));
   const restored: T = JSON.parse(JSON.stringify(projects), (field, value) =>
     field === 'src' ? urls.get(value) ?? value : value);
+  if (durations.size && Array.isArray(restored)) {
+    for (const project of restored as VideoProject[]) {
+      if (project.clips) project.clips=project.clips.map(clip=>repairLegacyClip(clip,durations.get(clip.src) ?? null));
+    }
+  }
   return { projects: restored, missing };
 }

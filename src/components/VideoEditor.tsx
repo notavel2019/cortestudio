@@ -1,3 +1,4 @@
+import { videoDuration } from '../editor/videoDuration';
 import { PipBar } from './PipBar';
 import { TimelineDivider } from './TimelineDivider';
 import { importMedia } from '../editor/mediaStore';
@@ -917,54 +918,23 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
   const handleImportLayerMediaFile = useCallback(
     async (file: File, trackId?: string) => {
+      const isVideo = file.type.startsWith('video/');
+      const duration = isVideo ? await videoDuration(file) : null;
+      if (isVideo && (!duration || duration <= 0.3)) {
+        notify('Vídeo indisponível ou curto demais. Tente outro arquivo.');
+        return;
+      }
       const url = await importMedia(file).catch(() => null);
       if (!url) {
         notify('Não foi possível salvar a mídia. Verifique o espaço disponível.');
         return;
       }
-      const isVideo = file.type.startsWith('video/');
-      const cleanName = file.name.replace(/\.[^/.]+$/, '') || (isVideo ? 'Vídeo PiP' : 'Foto PiP');
-
-      if (!isVideo) {
-        handleAddOverlayLayer(trackId, {
-          kind: 'image',
-          name: cleanName,
-          src: url,
-        });
-        return;
-      }
-
-      // Probe real video duration so edge-trimming knows the exact source length
-      const probe = document.createElement('video');
-      probe.preload = 'metadata';
-      probe.muted = true;
-      let done = false;
-      const finish = (dur?: number) => {
-        if (done) return;
-        done = true;
-        probe.removeAttribute('src');
-        probe.load();
-        if (!dur || !Number.isFinite(dur) || dur < 0.3) {
-          notify('Vídeo indisponível ou curto demais. Tente outro arquivo.');
-          return;
-        }
-        handleAddOverlayLayer(trackId, {
-          kind: 'video',
-          name: cleanName,
-          src: url,
-          sourceDuration: dur && Number.isFinite(dur) && dur > 0.3 ? Number(dur.toFixed(2)) : undefined,
-        });
-      };
-      const timer = window.setTimeout(() => finish(undefined), 10000);
-      probe.onloadedmetadata = () => {
-        window.clearTimeout(timer);
-        finish(probe.duration);
-      };
-      probe.onerror = () => {
-        window.clearTimeout(timer);
-        finish(undefined);
-      };
-      probe.src = url;
+      handleAddOverlayLayer(trackId, {
+        kind: isVideo ? 'video' : 'image',
+        name: file.name.replace(/\.[^/.]+$/, '') || (isVideo ? 'Vídeo PiP' : 'Foto PiP'),
+        src: url,
+        sourceDuration: duration ?? undefined,
+      });
     },
     [handleAddOverlayLayer, notify],
   );
