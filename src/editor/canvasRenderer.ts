@@ -1,3 +1,4 @@
+import { visiblePips, pipPose, pipGeometry } from './pip';
 import {
   buildCssFilterString,
   formatBulletLines,
@@ -323,68 +324,22 @@ function drawOverlayLayer(
   height: number,
   currentTime: number,
 ) {
-  const localTime = Math.max(0, currentTime - layer.startTime);
-  const kf = interpolateKeyframes(layer.keyframes, localTime, {
-    x: layer.x,
-    y: layer.y,
-    scale: layer.scale,
-    rotation: layer.rotation,
-    opacity: layer.opacity,
-    effectIntensity: layer.effectIntensity ?? 65,
-  });
-
+  const kf = pipPose(layer,currentTime);
   const effect = layer.effect ?? 'none';
   const intensity = Math.max(0, Math.min(1, kf.effectIntensity / 100));
-
-  let fxOffsetX = 0;
-  let fxOffsetY = 0;
-  let fxScale = 1;
-  let fxRotRad = 0;
-  if (effect === 'handheld') {
-    fxOffsetX = Math.sin(currentTime * 6.5) * width * 0.008 * intensity;
-    fxOffsetY = Math.cos(currentTime * 5.2) * height * 0.008 * intensity;
-    fxRotRad = Math.sin(currentTime * 3.8) * 0.025 * intensity;
-    fxScale = 1 + 0.03 * intensity;
-  } else if (effect === 'zoom-pulse') {
-    const beat = Math.pow(Math.abs(Math.sin(currentTime * Math.PI * 1.6)), 3);
-    fxScale = 1 + beat * 0.1 * intensity;
-  }
-
-  const cx = kf.x * width + fxOffsetX;
-  const cy = kf.y * height + fxOffsetY;
-  const baseDim = Math.min(width, height) * 0.42 * kf.scale * fxScale;
-
-  let drawW = baseDim * 1.15;
-  let drawH = baseDim * 0.78;
+  let aspect = 16/9;
   let drawSource: CanvasImageSource | null = null;
-
-  if (layer.kind === 'image' && media instanceof HTMLImageElement) {
-    if (media.complete && media.naturalWidth > 0) {
-      drawSource = media;
-      const ar = media.naturalWidth / media.naturalHeight;
-      if (ar >= 1) {
-        drawW = baseDim;
-        drawH = baseDim / ar;
-      } else {
-        drawH = baseDim;
-        drawW = baseDim * ar;
-      }
-    }
+  if (layer.kind === 'image' && media instanceof HTMLImageElement && media.complete && media.naturalWidth) {
+    drawSource = media;
+    aspect = media.naturalWidth / media.naturalHeight;
   } else if (layer.kind === 'video' && media instanceof HTMLVideoElement) {
     const resolved = getStableVideoSource(media, `layer:${layer.id}:${layer.src || ''}`, frameCache);
-    if (resolved.source) {
-      drawSource = resolved.source;
-      const ar = (resolved.width || 16) / (resolved.height || 9);
-      if (ar >= 1) {
-        drawW = baseDim;
-        drawH = baseDim / ar;
-      } else {
-        drawH = baseDim;
-        drawW = baseDim * ar;
-      }
-    }
+    drawSource = resolved.source;
+    aspect = resolved.width / resolved.height;
   }
-
+  const box = pipGeometry(layer,currentTime,width,height,aspect);
+  const drawW = box.w*width, drawH = box.h*height;
+  const cx = box.x*width, cy = box.y*height;
   const radius = Math.min(drawW * 0.45, drawH * 0.45, ((layer.borderRadius ?? 16) * Math.min(width, height)) / 720);
 
   // Resolve PiP color filter preset
@@ -399,9 +354,7 @@ function drawOverlayLayer(
   ctx.save();
   ctx.globalAlpha = Math.max(0.02, Math.min(1, kf.opacity));
   ctx.translate(cx, cy);
-  if (kf.rotation !== 0 || fxRotRad !== 0) {
-    ctx.rotate((kf.rotation * Math.PI) / 180 + fxRotRad);
-  }
+  if (box.rotation) ctx.rotate(box.rotation);
 
   ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
   ctx.shadowBlur = 20;
@@ -902,22 +855,7 @@ export function renderProjectFrame(
   const tracks = project.layerTracks ?? [];
   const overlayLayers = project.overlayLayers ?? [];
   if (overlayLayers.length > 0) {
-    const trackOrder = new Map<string, number>();
-    const hiddenTracks = new Set<string>();
-    tracks.forEach((tr, idx) => {
-      trackOrder.set(tr.id, idx);
-      if (!tr.visible) hiddenTracks.add(tr.id);
-    });
-
-    const activeLayers = overlayLayers
-      .filter(
-        (layer) =>
-          !hiddenTracks.has(layer.trackId) &&
-          currentTime >= layer.startTime &&
-          currentTime <= layer.endTime,
-      )
-      .sort((a, b) => (trackOrder.get(a.trackId) ?? 0) - (trackOrder.get(b.trackId) ?? 0));
-
+    const activeLayers = visiblePips(overlayLayers, tracks, currentTime);
     for (const layer of activeLayers) {
       const media =
         mediaMap.get(`layer:${layer.id}`) ?? (layer.src ? mediaMap.get(layer.src) : undefined);

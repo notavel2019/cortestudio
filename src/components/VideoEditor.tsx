@@ -1,3 +1,4 @@
+import { PipBar } from './PipBar';
 import { TimelineDivider } from './TimelineDivider';
 import { importMedia } from '../editor/mediaStore';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -224,6 +225,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
   );
   const [focusMode, setFocusMode] = useState(false);
   const [lightPreview, setLightPreview] = useState(false);
+  const pipImport = useRef<HTMLInputElement>(null);
   const quickImport = useRef<HTMLInputElement>(null);
   const [magnet, setMagnet] = useState(true);
   const [timelineHeight, setTimelineHeight] = useState(248);
@@ -770,8 +772,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const copy: StickerOverlay = {
         ...src,
         id,
-        x: Math.min(0.88, Number((src.x + 0.06).toFixed(2))),
-        y: Math.min(0.88, Number((src.y + 0.06).toFixed(2))),
+        x: src.x + (src.x > .5 ? -.06 : .06),
+        y: src.y + (src.y > .5 ? -.06 : .06),
         keyframes: src.keyframes?.map((k) => ({ ...k, id: generateUid('kf') })),
       };
       commitProject((prev) => ({ ...prev, stickers: [...prev.stickers, copy] }));
@@ -856,17 +858,20 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       },
     ) => {
       const newLayerId = generateUid('lyr');
-      const start = Number(currentTime.toFixed(1));
+      const start = Math.floor(currentTimeRef.current*100)/100;
+      setIsPlaying(false);
+      setMobileSheetOpen(false);
       const defaultDur =
         payload.kind === 'video' && payload.sourceDuration && payload.sourceDuration > 0.3
-          ? Math.min(payload.sourceDuration, Math.max(4, Math.min(12, payload.sourceDuration)))
+          ? payload.sourceDuration
           : 4;
-      const end = Number((start + defaultDur).toFixed(1));
+      const end = start + defaultDur;
 
       commitProject((prev) => {
         let tracks = prev.layerTracks ?? [];
         let trackId = requestedTrackId;
-        if (!trackId || !tracks.some((t) => t.id === trackId)) {
+        const occupied = prev.overlayLayers?.some(l=>l.trackId===trackId && l.startTime<end && l.endTime>start);
+        if (occupied || !trackId || !tracks.some(t=>t.id===trackId && t.visible)) {
           const created = createLayerTrack(tracks, () => generateUid('trk'));
           tracks = created.tracks;
           trackId = created.track.id;
@@ -939,6 +944,10 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
         done = true;
         probe.removeAttribute('src');
         probe.load();
+        if (!dur || !Number.isFinite(dur) || dur < 0.3) {
+          notify('Vídeo indisponível ou curto demais. Tente outro arquivo.');
+          return;
+        }
         handleAddOverlayLayer(trackId, {
           kind: 'video',
           name: cleanName,
@@ -946,7 +955,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           sourceDuration: dur && Number.isFinite(dur) && dur > 0.3 ? Number(dur.toFixed(2)) : undefined,
         });
       };
-      const timer = window.setTimeout(() => finish(undefined), 1500);
+      const timer = window.setTimeout(() => finish(undefined), 10000);
       probe.onloadedmetadata = () => {
         window.clearTimeout(timer);
         finish(probe.duration);
@@ -957,7 +966,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       };
       probe.src = url;
     },
-    [handleAddOverlayLayer],
+    [handleAddOverlayLayer, notify],
   );
 
   const handleUpdateOverlayLayer = useCallback(
@@ -1119,16 +1128,19 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
       const src = (project.overlayLayers ?? []).find((l) => l.id === layerId);
       if (!src) return;
       const id = generateUid('lyr');
+      const copyTrack = generateUid('trk');
       const copy: OverlayLayer = {
         ...src,
         id,
+        trackId: copyTrack,
         name: `${src.name} cópia`,
-        x: Math.min(0.88, Number((src.x + 0.06).toFixed(2))),
-        y: Math.min(0.88, Number((src.y + 0.06).toFixed(2))),
+        x: src.x + (src.x > .5 ? -.06 : .06),
+        y: src.y + (src.y > .5 ? -.06 : .06),
         keyframes: src.keyframes?.map((k) => ({ ...k, id: generateUid('kf') })),
       };
       commitProject((prev) => ({
         ...prev,
+        layerTracks: createLayerTrack(prev.layerTracks,()=>copyTrack).tracks,
         overlayLayers: [...(prev.overlayLayers ?? []), copy],
       }));
       setSelection({ type: 'layer', id });
@@ -1555,7 +1567,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     (target: SelectionTarget) => {
       setSelection(target);
       if (!target) return;
-      if (target.type === 'layer') setActiveTool('layers');
+      if (target.type === 'layer') { setIsPlaying(false); setActiveTool('layers'); }
       else if (target.type === 'text') setActiveTool('text');
       else if (target.type === 'subtitle') setActiveTool('captions');
       else if (target.type === 'sticker') setActiveTool('stickers');
@@ -1728,6 +1740,19 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
     onUpdateAudioMix: handleUpdateAudioMix,
   };
 
+  const pip = selection?.type==='layer' ? project.overlayLayers?.find(l=>l.id===selection.id) : undefined;
+  const pipMedia = pip && (mediaMapRef.current.get('layer:'+pip.id) ?? mediaMapRef.current.get(pip.src ?? ''));
+  const pipAspect = pipMedia instanceof HTMLVideoElement ? pipMedia.videoWidth/pipMedia.videoHeight :
+    pipMedia instanceof HTMLImageElement ? pipMedia.naturalWidth/pipMedia.naturalHeight : 16/9;
+  const transferPip = (id:string, trackId:string, live=false) => {
+    const newId = generateUid('trk');
+    (live ? updateProjectLive : commitProject)(prev=>{
+      const created = trackId==='new' ? createLayerTrack(prev.layerTracks,()=>newId) : null;
+      return {...prev,layerTracks:created?.tracks ?? prev.layerTracks,
+        overlayLayers:prev.overlayLayers?.map(l=>l.id===id?{...l,trackId:created?.track.id ?? trackId}:l)};
+    });
+  };
+
   return (
     <div
       onDragOver={(e) => {
@@ -1864,6 +1889,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 <button
                   key={item.id}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => setActiveTool(item.id)}
                   className={`flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[10.5px] font-semibold transition-all duration-150 cursor-pointer ${
                     active
@@ -1884,7 +1910,16 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
 
         {/* Center Preview + Transport + Timeline Column */}
         <main className="flex min-w-0 flex-1 flex-col overflow-hidden">
-          <div className="flex h-10 shrink-0 items-center justify-between gap-1 border-b border-slate-200 bg-white px-2 dark:border-[#262a37] dark:bg-[#131723]">
+          <input ref={pipImport} hidden type="file" accept="image/*,video/*"
+            onChange={e=>{const file=e.target.files?.[0];if(file) void handleImportLayerMediaFile(file); e.target.value='';}} />
+          {pip && !isPlaying && !focusMode ? <PipBar key={pip.id} layer={pip} time={currentTime} ratio={ratio} aspect={pipAspect}
+            tracks={project.layerTracks??[]} close={()=>setSelection(null)}
+            move={(x,y)=>{handleBeginDragHistory();handleMoveLayerLive(pip.id,x,y);}}
+            resize={scale=>{handleBeginDragHistory();handleResizeLayerLive(pip.id,scale);}}
+            reorder={dir=>handleMoveLayerTrack(pip.trackId,dir)}
+            transfer={id=>transferPip(pip.id,id)} duplicate={()=>handleDuplicateOverlayLayer(pip.id)}
+            remove={()=>handleDeleteOverlayLayer(pip.id)} /> :
+          <div className="stage-actions flex h-10 shrink-0 items-center justify-between gap-1 border-b border-slate-200 bg-white px-2 dark:border-[#262a37] dark:bg-[#131723]">
             <input hidden ref={quickImport} type="file" accept="video/*,image/*,audio/*" multiple
               onChange={e => {
                 if (e.target.files?.length) void handleImportMediaFiles(e.target.files);
@@ -1894,7 +1929,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
               className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-[#c13821] dark:text-[#ff886c] hover:bg-orange-500/10">
               <ImagePlus size={16}/> Adicionar
             </button>
-            <span className="font-mono text-xs text-slate-500 dark:text-slate-300">{project.aspectRatio}</span>
+            <button type="button" className="inline-flex h-8 gap-1 items-center font-semibold text-sm px-2" onClick={()=>pipImport.current?.click()} aria-label="Adicionar PiP"><Layers size={16}/> PiP</button>
+            <span className="hidden sm:block font-mono text-xs text-slate-500 dark:text-slate-300">{project.aspectRatio}</span>
             <div className="flex items-center gap-1">
               <button type="button" aria-pressed={lightPreview} title="Reduz a resolução durante a reprodução sem alterar o arquivo exportado"
                 onClick={()=>setLightPreview(v=>!v)}
@@ -1906,12 +1942,13 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 {focusMode?<Minimize2 size={17}/>:<Maximize2 size={17}/>}
               </button>
             </div>
-          </div>
+          </div>}
+
           {/* Cinema Video Canvas Preview Stage + Direct Interactive Object Layer */}
           <div
             style={{ containerType: 'size' }}
             onClick={() => setSelection(null)}
-            className="relative flex min-h-0 flex-1 items-center justify-center bg-gradient-to-b from-[#1A2030] to-[#111520] dark:from-[#0C0F18] dark:to-[#080A10] p-3 sm:p-5"
+            className="stage-surface relative flex min-h-0 flex-1 items-center justify-center bg-gradient-to-b from-[#1A2030] to-[#111520] dark:from-[#0C0F18] dark:to-[#080A10] p-3 sm:p-5"
           >
             <div
               style={fittedFrameStyle}
@@ -1958,10 +1995,8 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
                 onResizeLayer={handleResizeLayerLive}
                 onDeleteText={handleDeleteText}
                 onDeleteSticker={handleDeleteSticker}
-                onDeleteLayer={handleDeleteOverlayLayer}
                 onDuplicateText={handleDuplicateText}
                 onDuplicateSticker={handleDuplicateSticker}
-                onDuplicateLayer={handleDuplicateOverlayLayer}
               />
             </div>
 
@@ -2122,6 +2157,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
           <div style={{ '--track-height': timelineHeight + 'px' } as React.CSSProperties}
             className="h-[clamp(140px,28dvh,224px)] sm:h-[var(--track-height)] sm:max-h-[max(208px,48dvh)] shrink-0">
             <Timeline
+              onTransferLayer={(id,track)=>transferPip(id,track,true)}
               magnet={magnet}
               project={project}
               currentTime={currentTime}
@@ -2155,6 +2191,7 @@ export const VideoEditor: React.FC<VideoEditorProps> = ({
             <button
               key={item.id}
               type="button"
+              aria-pressed={active}
               onClick={() => handleSelectTool(item.id)}
               className={`flex min-h-[52px] min-w-[64px] flex-1 flex-col items-center justify-center gap-1 rounded-xl px-2 py-1 text-[10px] font-semibold transition-colors cursor-pointer shrink-0 ${
                 active

@@ -228,3 +228,86 @@ input[type="range"].studio-slider::-moz-range-thumb {
   .studio-montage > div:last-child { height: 108px; }
   .studio-montage > div:last-child > div { min-height: 0; }
 }
+
+/* Editing workspace */
+.studio-workspace {
+  --accent: #05776c;
+  --surface: #fff;
+  --edge: #dee3e8;
+  --quiet: #edf1f3;
+  --ink: #26333b;
+  --teal: #d3f6f0;
+  font-family: Inter, system-ui, sans-serif;
+  letter-spacing: -.012em;
+}
+.dark .studio-workspace {
+  --accent: #69ecdc;
+  --surface: #17191e;
+  --edge: #2c2f36;
+  --quiet: #24272e;
+  --ink: #e7eaef;
+  --teal: #153a39;
+  color-scheme: dark;
+}
+.studio-workspace > header, .studio-workspace aside, .studio-workspace > nav,
+.stage-actions, .studio-workspace .studio-controls, .pip-shell {
+  background:var(--surface);
+  color:var(--ink);
+  border-color:var(--edge);
+}
+.studio-workspace > header {padding-block:6px}
+.studio-workspace > header .studio-cta, .studio-workspace .studio-controls .studio-cta {
+  background:#63ead6; color:#092320; box-shadow:none; font-weight:750;
+}
+.studio-workspace > header .studio-cta {border-radius:10px; min-height:34px}
+.studio-workspace .studio-scroll {scrollbar-width:thin;scrollbar-color:var(--edge) transparent}
+.studio-workspace > nav, .studio-controls, .pip-bar {scrollbar-width:none}
+.studio-workspace > nav {padding:6px 6px max(6px,env(safe-area-inset-bottom));gap:3px}
+.studio-workspace aside > div:first-child {background:color-mix(in srgb,var(--surface) 94%,black);border-color:var(--edge)}
+.studio-workspace :is(aside > div:first-child, nav) > button {
+  color:var(--ink); font-weight:500; font-size:11px; gap:6px; box-shadow:none;
+  border-radius:10px; background:transparent; min-height:54px;
+}
+.studio-workspace :is(aside > div:first-child, nav) > button svg {color:inherit;width:19px;height:19px;stroke-width:1.65}
+.studio-workspace :is(aside > div:first-child, nav) > button:is([aria-pressed=true],:hover) {background:var(--teal);color:var(--accent)}
+.studio-workspace .stage-surface {background:radial-gradient(ellipse at 50% 45%,#22272f,#0b0c10 80%)}
+.stage-actions>button {color:var(--accent)}
+.stage-actions>button:hover, .pip-bar>button:hover {background:var(--quiet)}
+.studio-workspace .studio-controls {border-color:var(--edge)}
+.studio-workspace .studio-montage .sticky.left-0 {background:var(--surface);border-color:var(--edge)}
+.studio-montage [data-pip-track][data-drop=true] {outline:2px solid #39d9c4;outline-offset:-2px;position:relative;z-index:26}
+.studio-montage [data-pip-track][data-drop=true]::after {content:"";position:absolute;inset:0;background:#32ddc62a;pointer-events:none}
+.pip-shell {position:relative;z-index:32;height:40px;flex:none;border-bottom:1px solid var(--edge)}
+.pip-bar {display:flex;align-items:center;gap:3px;overflow:auto;white-space:nowrap;padding:2px 6px;height:100%}
+.pip-bar > button,.pip-bar > select {display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:32px;height:34px;flex:none;border-radius:8px;padding:0 7px;font-size:12px;cursor:pointer;font-weight:600}
+.pip-bar > select {max-width:124px;background:var(--quiet);color:var(--ink)}
+.pip-bar button:disabled {opacity:.35}
+.pip-bar > button:nth-child(2),.pip-bar > button:first-child {color:var(--accent);background:var(--teal)}
+.pip-presets {position:absolute;left:10px;top:44px;background:var(--surface);border-radius:16px;padding:12px 14px;box-shadow:0 12px 40px #0005;border:1px solid var(--edge);font-size:12px;font-weight:600}
+.pip-grid {display:grid;grid-template-columns:repeat(3,40px);gap:4px;margin-top:8px}
+.pip-grid button {height:38px;display:grid;place-items:center;background:var(--quiet);border-radius:7px}
+.pip-grid button::after {content:"";width:9px;height:9px;background:var(--ink);opacity:.55;border-radius:3px}
+.pip-grid button:is(:hover,[aria-pressed=true]) {background:var(--teal)}
+.pip-grid button:is(:hover,[aria-pressed=true])::after {background:var(--accent);opacity:1}
+@media (width<640px) {
+  .studio-workspace > header input {font-size:13px}
+  .studio-workspace .studio-controls {gap:4px}
+  .studio-workspace .studio-controls > div {gap:3px}
+  .stage-actions button {font-size:12px}
+  .studio-workspace .stage-surface {padding:8px}
+}
+.studio-workspace [data-testid^="layer-bar-"] {
+  background:#253e48; border-color:#487883; color:#e0fffa;
+}
+.studio-workspace [data-testid^="layer-bar-"].z-20 {
+  background:#11554f; border-color:#80f4dd; box-shadow:0 0 0 1px #69ecdc;
+}
+.studio-workspace [data-testid^="layer-move-"] {background:#081d23a6;color:white}
+.studio-workspace [data-testid^="layer-move-"] span {color:inherit}
+@media (width < 640px) {
+  .pip-bar {gap:2px;padding-inline:3px}
+  .pip-bar > button {padding-inline:4px;min-width:30px}
+  .pip-bar > select {max-width:95px;padding-inline:4px}
+  .pip-bar>button[title*="faixa"] {font-size:0;gap:0}
+  .pip-bar>button[title*="faixa"] svg {width:18px;height:18px}
+}

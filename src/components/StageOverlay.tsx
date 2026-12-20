@@ -1,5 +1,6 @@
+import { dragCoordinate, visiblePips, pipPose, pipGeometry } from '../editor/pip';
 import React, { useRef } from 'react';
-import { Copy, Minus, Move, Plus, Trash2 } from 'lucide-react';
+import { Copy, Move, Trash2 } from 'lucide-react';
 import { computeScaleFromCornerDrag, interpolateKeyframes } from '../editor/timelineEngine';
 import {
   LayerTrack,
@@ -27,15 +28,14 @@ interface StageOverlayProps {
   onResizeLayer: (id: string, scale: number) => void;
   onDeleteText: (id: string) => void;
   onDeleteSticker: (id: string) => void;
-  onDeleteLayer: (id: string) => void;
   onDuplicateText: (id: string) => void;
   onDuplicateSticker: (id: string) => void;
-  onDuplicateLayer: (id: string) => void;
 }
 
 type StageDragState =
   | {
       mode: 'move';
+      origin?: { x:number; y:number; clientX:number; clientY:number };
       type: 'text' | 'sticker' | 'layer';
       id: string;
       historyCommitted: boolean;
@@ -69,20 +69,14 @@ export const StageOverlay: React.FC<StageOverlayProps> = ({
   onResizeLayer,
   onDeleteText,
   onDeleteSticker,
-  onDeleteLayer,
   onDuplicateText,
   onDuplicateSticker,
-  onDuplicateLayer,
 }) => {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef<StageDragState | null>(null);
   const justDraggedRef = useRef(false);
 
-  const hiddenTrackIds = new Set(layerTracks.filter((tr) => !tr.visible).map((tr) => tr.id));
-
-  const visibleLayers = overlayLayers.filter(
-    (l) => !hiddenTrackIds.has(l.trackId) && currentTime >= l.startTime && currentTime <= l.endTime,
-  );
+  const visibleLayers = visiblePips(overlayLayers, layerTracks, currentTime);
   const visibleTexts = texts.filter((t) => currentTime >= t.startTime && currentTime <= t.endTime);
   const visibleStickers = stickers.filter(
     (s) => currentTime >= s.startTime && currentTime <= s.endTime,
@@ -93,6 +87,8 @@ export const StageOverlay: React.FC<StageOverlayProps> = ({
     const stage = stageRef.current;
     if (!drag || !stage) return;
 
+    if (drag.mode === 'move' && drag.origin && !drag.historyCommitted &&
+      Math.hypot(e.clientX-drag.origin.clientX, e.clientY-drag.origin.clientY) < 3) return;
     if (!drag.historyCommitted) {
       onBeginInteraction?.();
       drag.historyCommitted = true;
@@ -125,7 +121,11 @@ export const StageOverlay: React.FC<StageOverlayProps> = ({
     } else if (drag.type === 'sticker') {
       onMoveSticker(drag.id, nx, ny);
     } else {
-      onMoveLayer(drag.id, nx, ny);
+      const origin = drag.origin;
+      if (origin) onMoveLayer(drag.id,
+        dragCoordinate(origin.x, e.clientX-origin.clientX, rect.width, !e.altKey),
+        dragCoordinate(origin.y, e.clientY-origin.clientY, rect.height, !e.altKey));
+
     }
   };
 
@@ -168,12 +168,6 @@ export const StageOverlay: React.FC<StageOverlayProps> = ({
     }
   };
 
-  const stepLayerScale = (layerId: string, currentScale: number, delta: number) => {
-    onBeginInteraction?.();
-    const next = Number(Math.max(0.2, Math.min(2.5, currentScale + delta)).toFixed(2));
-    onResizeLayer(layerId, next);
-  };
-
   return (
     <div
       ref={stageRef}
@@ -191,37 +185,8 @@ export const StageOverlay: React.FC<StageOverlayProps> = ({
       {/* Interactive Custom Overlay Layers (PiP Photos/Videos/Cards with Direct Corner Resize) */}
       {visibleLayers.map((layer) => {
         const isSelected = selection?.type === 'layer' && selection.id === layer.id;
-        const localT = Math.max(0, currentTime - layer.startTime);
-        const kf = interpolateKeyframes(layer.keyframes, localT, {
-          x: layer.x,
-          y: layer.y,
-          scale: layer.scale,
-          rotation: layer.rotation,
-          opacity: layer.opacity,
-          effectIntensity: layer.effectIntensity ?? 65,
-        });
-
-        // Compute exact bounding box matching drawOverlayLayer in canvasRenderer.ts
-        const safeW = Math.max(1, canvasWidth);
-        const safeH = Math.max(1, canvasHeight);
-        const baseDim = Math.min(safeW, safeH) * 0.42 * kf.scale;
-        let drawW = baseDim * 1.15;
-        let drawH = baseDim * 0.78;
-        if (layer.kind !== 'color-card') {
-          const ar = layerAspectRatios?.[layer.id] ?? 16 / 9;
-          if (ar >= 1) {
-            drawW = baseDim;
-            drawH = baseDim / ar;
-          } else {
-            drawH = baseDim;
-            drawW = baseDim * ar;
-          }
-        }
-        const widthPct = Math.min(96, Math.max(8, (drawW / safeW) * 100));
-        const heightPct = Math.min(94, Math.max(8, (drawH / safeH) * 100));
-        const toolbarPosClass = kf.y < 0.22 ? '-bottom-10' : '-top-10';
-        const scalePct = Math.round(kf.scale * 100);
-
+        const kf = pipPose(layer,currentTime);
+        const box = pipGeometry(layer,currentTime,canvasWidth,canvasHeight,layerAspectRatios?.[layer.id] ?? 16/9);
         return (
           <div
             key={layer.id}
@@ -229,11 +194,11 @@ export const StageOverlay: React.FC<StageOverlayProps> = ({
             data-scale={kf.scale.toFixed(2)}
             onClick={(e) => e.stopPropagation()}
             style={{
-              left: `${kf.x * 100}%`,
-              top: `${kf.y * 100}%`,
-              width: `${widthPct.toFixed(2)}%`,
-              height: `${heightPct.toFixed(2)}%`,
-              transform: 'translate(-50%, -50%)',
+              left: `${box.x * 100}%`,
+              top: `${box.y * 100}%`,
+              width: `${box.w*100}%`,
+              height: `${box.h*100}%`,
+              transform: `translate(-50%, -50%) rotate(${box.rotation}rad)`,
             }}
             className="pointer-events-auto absolute flex flex-col touch-none"
           >
@@ -245,6 +210,7 @@ export const StageOverlay: React.FC<StageOverlayProps> = ({
                 draggingRef.current = {
                   mode: 'move',
                   type: 'layer',
+                  origin: {x:kf.x, y:kf.y, clientX:e.clientX, clientY:e.clientY},
                   id: layer.id,
                   historyCommitted: false,
                 };
@@ -257,7 +223,7 @@ export const StageOverlay: React.FC<StageOverlayProps> = ({
               aria-label={`Mover ou selecionar camada ${layer.name} na tela`}
               className={`flex-1 w-full rounded-xl border-2 transition-colors cursor-grab active:cursor-grabbing ${
                 isSelected
-                  ? 'border-dashed border-violet-400 bg-violet-500/10'
+                  ? 'border-[#4ce6da] ring-1 ring-black/20'
                   : 'border-transparent hover:border-white/45 hover:bg-white/5'
               }`}
             />
@@ -268,101 +234,38 @@ export const StageOverlay: React.FC<StageOverlayProps> = ({
                 <button
                   type="button"
                   data-testid="pip-resize-handle-nw"
-                  onPointerDown={(e) => startLayerCornerResize(e, layer.id, kf.x, kf.y, kf.scale)}
+                  onPointerDown={(e) => startLayerCornerResize(e, layer.id, box.x, box.y, kf.scale)}
                   aria-label={`Redimensionar camada ${layer.name} pelo canto superior esquerdo`}
                   title="Arraste para aumentar ou diminuir tamanho"
-                  className="absolute -top-2 -left-2 z-30 h-4.5 w-4.5 rounded-full border-2 border-violet-600 bg-white shadow-md hover:scale-125 transition-transform cursor-nwse-resize touch-none"
+                  className="absolute -top-2 -left-2 z-30 h-4.5 w-4.5 rounded-full border-2 border-[#18b7ab] bg-white shadow-md after:absolute after:-inset-1.5 hover:scale-125 transition-transform cursor-nwse-resize touch-none"
                 />
                 <button
                   type="button"
                   data-testid="pip-resize-handle-ne"
-                  onPointerDown={(e) => startLayerCornerResize(e, layer.id, kf.x, kf.y, kf.scale)}
+                  onPointerDown={(e) => startLayerCornerResize(e, layer.id, box.x, box.y, kf.scale)}
                   aria-label={`Redimensionar camada ${layer.name} pelo canto superior direito`}
                   title="Arraste para aumentar ou diminuir tamanho"
-                  className="absolute -top-2 -right-2 z-30 h-4.5 w-4.5 rounded-full border-2 border-violet-600 bg-white shadow-md hover:scale-125 transition-transform cursor-nesw-resize touch-none"
+                  className="absolute -top-2 -right-2 z-30 h-4.5 w-4.5 rounded-full border-2 border-[#18b7ab] bg-white shadow-md after:absolute after:-inset-1.5 hover:scale-125 transition-transform cursor-nesw-resize touch-none"
                 />
                 <button
                   type="button"
                   data-testid="pip-resize-handle-sw"
-                  onPointerDown={(e) => startLayerCornerResize(e, layer.id, kf.x, kf.y, kf.scale)}
+                  onPointerDown={(e) => startLayerCornerResize(e, layer.id, box.x, box.y, kf.scale)}
                   aria-label={`Redimensionar camada ${layer.name} pelo canto inferior esquerdo`}
                   title="Arraste para aumentar ou diminuir tamanho"
-                  className="absolute -bottom-2 -left-2 z-30 h-4.5 w-4.5 rounded-full border-2 border-violet-600 bg-white shadow-md hover:scale-125 transition-transform cursor-nesw-resize touch-none"
+                  className="absolute -bottom-2 -left-2 z-30 h-4.5 w-4.5 rounded-full border-2 border-[#18b7ab] bg-white shadow-md after:absolute after:-inset-1.5 hover:scale-125 transition-transform cursor-nesw-resize touch-none"
                 />
                 <button
                   type="button"
                   data-testid="pip-resize-handle-se"
-                  onPointerDown={(e) => startLayerCornerResize(e, layer.id, kf.x, kf.y, kf.scale)}
+                  onPointerDown={(e) => startLayerCornerResize(e, layer.id, box.x, box.y, kf.scale)}
                   aria-label={`Redimensionar camada ${layer.name} pelo canto inferior direito`}
                   title="Arraste para aumentar ou diminuir tamanho"
-                  className="absolute -bottom-2 -right-2 z-30 h-4.5 w-4.5 rounded-full border-2 border-violet-600 bg-white shadow-md hover:scale-125 transition-transform cursor-nwse-resize touch-none"
+                  className="absolute -bottom-2 -right-2 z-30 h-4.5 w-4.5 rounded-full border-2 border-[#18b7ab] bg-white shadow-md after:absolute after:-inset-1.5 hover:scale-125 transition-transform cursor-nwse-resize touch-none"
                 />
               </>
             )}
 
-            {isSelected && (
-              <div
-                className={`absolute ${toolbarPosClass} left-1/2 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-lg border border-[#2F3542] bg-[#12151B]/95 p-1 shadow-xl whitespace-nowrap`}
-              >
-                <span className="flex items-center gap-1 px-1.5 text-[10px] font-medium text-[#D1D5DB]">
-                  <Move className="h-3 w-3 text-violet-400" aria-hidden="true" />
-                  <span className="max-w-[78px] truncate">{layer.name}</span>
-                </span>
-                <div className="mx-0.5 flex items-center rounded-md bg-white/10 p-0.5">
-                  <button
-                    type="button"
-                    data-testid="pip-scale-down-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      stepLayerScale(layer.id, kf.scale, -0.15);
-                    }}
-                    aria-label={`Diminuir tamanho da camada ${layer.name}`}
-                    title="Diminuir tamanho"
-                    className="flex h-5 w-5 items-center justify-center rounded text-slate-200 hover:bg-white/15 cursor-pointer"
-                  >
-                    <Minus className="h-2.5 w-2.5" />
-                  </button>
-                  <span className="px-1 font-mono text-[9.5px] font-semibold text-white tabular-nums">
-                    {scalePct}%
-                  </span>
-                  <button
-                    type="button"
-                    data-testid="pip-scale-up-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      stepLayerScale(layer.id, kf.scale, 0.15);
-                    }}
-                    aria-label={`Aumentar tamanho da camada ${layer.name}`}
-                    title="Aumentar tamanho"
-                    className="flex h-5 w-5 items-center justify-center rounded text-slate-200 hover:bg-white/15 cursor-pointer"
-                  >
-                    <Plus className="h-2.5 w-2.5" />
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDuplicateLayer(layer.id);
-                  }}
-                  aria-label={`Duplicar camada ${layer.name}`}
-                  className="flex h-6 w-6 items-center justify-center rounded-md text-[#D1D5DB] hover:bg-[#232833] hover:text-white cursor-pointer"
-                >
-                  <Copy className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDeleteLayer(layer.id);
-                  }}
-                  aria-label={`Excluir camada ${layer.name} da tela`}
-                  className="flex h-6 w-6 items-center justify-center rounded-md bg-[#DC2626] text-white hover:bg-[#B91C1C] cursor-pointer"
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </div>
-            )}
           </div>
         );
       })}

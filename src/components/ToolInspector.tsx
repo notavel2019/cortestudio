@@ -910,7 +910,8 @@ export const ToolInspector: React.FC<ToolInspectorProps> = ({
             </div>
           ) : (
             <div className="space-y-1.5">
-              {layerTracks.map((tr, idx) => {
+              {[...layerTracks].reverse().map((tr, position) => {
+                const idx = layerTracks.length - position - 1;
                 const count = overlayLayers.filter((l) => l.trackId === tr.id).length;
                 const isTarget = tr.id === targetTrackId;
                 return (

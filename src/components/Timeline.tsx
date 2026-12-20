@@ -51,6 +51,7 @@ interface TimelineProps {
   onCreateLayerTrack: () => void;
   onDeleteLayerTrack: (trackId: string) => void;
   onToggleLayerTrackVisibility: (trackId: string) => void;
+  onTransferLayer: (id:string,track:string)=>void;
   onBeginDragHistory: () => void;
   onUpdateOverlayLayerTimingLive: (
     id: string,
@@ -137,6 +138,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   onCreateLayerTrack,
   onDeleteLayerTrack,
   onToggleLayerTrackVisibility,
+  onTransferLayer,
   onBeginDragHistory,
   onUpdateOverlayLayerTimingLive,
   onUpdateClipTimingLive,
@@ -147,6 +149,9 @@ export const Timeline: React.FC<TimelineProps> = ({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const rulerTrackRef = useRef<HTMLDivElement | null>(null);
   const isScrubbingRef = useRef(false);
+  const [dropTrack,setDropTrack] = useState<string|null>(null);
+  const targetTrack = useRef<string|null>(null);
+  const initialY = useRef(0);
   const dragRef = useRef<TimelineDragState | null>(null);
   const suppressClickRef = useRef(false);
   const [dragBadge, setDragBadge] = useState<string | null>(null);
@@ -202,6 +207,7 @@ export const Timeline: React.FC<TimelineProps> = ({
   ) => {
     e.stopPropagation();
     onSelect(selectTarget);
+    initialY.current = e.clientY;
     dragRef.current = state;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -214,7 +220,15 @@ export const Timeline: React.FC<TimelineProps> = ({
     const drag = dragRef.current;
     if (!drag) return;
     const deltaPx = e.clientX - drag.startClientX;
-    if (!drag.moved && Math.abs(deltaPx) < 3) return;
+    const movingPip = drag.kind==='layer' && drag.mode==='move';
+    const vertical = movingPip && Math.abs(e.clientY-initialY.current)>6;
+    if (!drag.moved && Math.abs(deltaPx)<3 && !vertical) return;
+    if (movingPip) {
+      const row = document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>('[data-pip-track]');
+      const id = row?.dataset.pipTrack;
+      targetTrack.current = id && id!==drag.originLayer.trackId && layerTracks.some(t=>t.id===id && t.visible) ? id : null;
+      setDropTrack(targetTrack.current);
+    }
 
     if (!drag.historyCommitted) {
       onBeginDragHistory();
@@ -238,6 +252,7 @@ export const Timeline: React.FC<TimelineProps> = ({
     }
 
     if (drag.kind === 'layer') {
+      if (vertical && Math.abs(deltaPx)<10) deltaSec=0;
       const updated =
         drag.mode === 'move'
           ? moveOverlayLayerTime(drag.originLayer, deltaSec)
@@ -330,7 +345,13 @@ export const Timeline: React.FC<TimelineProps> = ({
     }
   };
 
-  const handleItemPointerUp = () => {
+  const handleItemPointerUp = (e:React.PointerEvent<HTMLElement>) => {
+    const drag=dragRef.current;
+    if (e.type==='pointerup' && drag?.kind==='layer' && drag.mode==='move' && drag.moved && targetTrack.current) {
+      onTransferLayer(drag.id,targetTrack.current);
+    }
+    targetTrack.current = null;
+    setDropTrack(null);
     if (dragRef.current?.moved) {
       suppressClickRef.current = true;
       window.setTimeout(() => {
@@ -458,18 +479,20 @@ export const Timeline: React.FC<TimelineProps> = ({
           </div>
 
           {/* Dynamic User-Created Layer Tracks (PiP photos/videos/cards with drag-move & CapCut arrow handles) */}
-          {layerTracks.map((track) => {
+          {[...layerTracks].reverse().map((track) => {
             const trackItems = overlayLayers.filter((l) => l.trackId === track.id);
             return (
               <div
                 key={track.id}
+                data-pip-track={track.id}
+                data-drop={dropTrack===track.id}
                 data-testid={`custom-layer-row-${track.id}`}
                 className="flex border-b border-slate-200/70 dark:border-[#1E2436]"
               >
                 <div className="sticky left-0 z-20 flex h-11 w-[108px] sm:w-[144px] shrink-0 items-center justify-between gap-1 border-r border-slate-200/85 dark:border-[#22283B] bg-white dark:bg-[#141925] px-2">
                   <div className="flex min-w-0 items-center gap-1.5">
                     <Layers
-                      className={`h-3.5 w-3.5 shrink-0 ${
+                      className={`hidden sm:block h-3.5 w-3.5 shrink-0 ${
                         track.visible ? 'text-violet-500' : 'text-slate-400'
                       }`}
                       aria-hidden="true"
@@ -481,7 +504,8 @@ export const Timeline: React.FC<TimelineProps> = ({
                           : 'text-slate-400 line-through'
                       }`}
                     >
-                      {track.name}
+                      <span className="sm:hidden">{track.name.replace(/^Camada /,'C')}</span>
+                      <span className="hidden sm:inline">{track.name}</span>
                     </span>
                   </div>
                   <div className="flex items-center gap-0.5 shrink-0">
@@ -541,7 +565,11 @@ export const Timeline: React.FC<TimelineProps> = ({
                                 : 'z-10 border-violet-300 dark:border-violet-500/45 bg-violet-100 dark:bg-[#231940] text-violet-950 dark:text-violet-100 hover:border-violet-400'
                             }`}
                           >
-                            {/* CapCut-style Left Arrow Trim Handle */}
+                            {layer.kind==='image' && layer.src && <img alt="" draggable={false} src={layer.src}
+                              className="absolute inset-0 size-full object-cover pointer-events-none opacity-35" />}
+                            {layer.kind==='video' && layer.src && <Filmstrip src={layer.src} start={layer.trimStart ?? 0}
+                              end={(layer.trimStart ?? 0)+dur} width={widthPx} />}
+                            {/* Left trim handle */}
                             <button
                               type="button"
                               data-testid={`layer-trim-left-${layer.id}`}
@@ -603,7 +631,7 @@ export const Timeline: React.FC<TimelineProps> = ({
                               }}
                               aria-label={`Arrastar ou selecionar camada ${layer.name}`}
                               title="Arraste para mover na linha do tempo"
-                              className="flex min-w-0 flex-1 items-center justify-between gap-1.5 px-1.5 text-left text-[11px] font-semibold cursor-grab active:cursor-grabbing touch-none"
+                              className="relative flex min-w-0 flex-1 items-center justify-between gap-1.5 px-1.5 text-left text-[11px] font-semibold cursor-grab active:cursor-grabbing touch-none"
                             >
                               <span className="flex min-w-0 items-center gap-1">
                                 {layer.kind === 'color-card' && (
